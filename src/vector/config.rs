@@ -178,9 +178,6 @@ impl PortalClientConfig {
         let mut clean = url.clone();
         clean.set_fragment(None);
         let query = query_first(&clean, &["net", "morph", "grade", "cipher", "sni"])?;
-        if !query.contains_key("morph") {
-            bail!("fingerprint requires morph=0 or morph=1");
-        }
         Self::parse(&clean, &query)
     }
 

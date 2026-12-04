@@ -22,9 +22,12 @@ pub(crate) enum MorphCipher {
 }
 
 impl MorphCipher {
+    pub(super) const DEFAULT: Self = Self::Aes;
+
     pub(crate) fn parse(value: Option<&str>) -> anyhow::Result<Self> {
         match value {
-            None | Some("chacha") => Ok(Self::ChaCha),
+            None => Ok(Self::DEFAULT),
+            Some("chacha") => Ok(Self::ChaCha),
             Some("aes") => Ok(Self::Aes),
             Some(_) => bail!("cipher must be chacha or aes"),
         }

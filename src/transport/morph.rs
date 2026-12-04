@@ -41,9 +41,12 @@ pub(crate) enum MorphGrade {
 }
 
 impl MorphGrade {
+    const DEFAULT: Self = Self::Core;
+
     fn parse(value: Option<&str>) -> anyhow::Result<Self> {
         match value {
-            None | Some("full") => Ok(Self::Full),
+            None => Ok(Self::DEFAULT),
+            Some("full") => Ok(Self::Full),
             Some("core") => Ok(Self::Core),
             Some(_) => anyhow::bail!("grade must be full or core"),
         }
@@ -117,8 +120,8 @@ impl MorphKeys {
     pub(crate) fn derive(shared_key: &[u8]) -> Self {
         let root = hmac_sha256(MORPH_ROOT_SALT, shared_key);
         Self {
-            cipher: MorphCipher::ChaCha,
-            grade: MorphGrade::Full,
+            cipher: MorphCipher::DEFAULT,
+            grade: MorphGrade::DEFAULT,
             tcp_c2s: hkdf_expand_one(root, TCP_C2S_INFO),
             tcp_s2c: hkdf_expand_one(root, TCP_S2C_INFO),
             udp_c2s: hkdf_expand_one(root, UDP_C2S_INFO),
