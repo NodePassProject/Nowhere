@@ -208,3 +208,13 @@ fn honest_address_accessors_distinguish_ip_and_domain() {
     assert_eq!(domain.port(), 80);
     assert_eq!(domain.socket_addr(), None);
 }
+
+#[test]
+fn udp_request_is_only_flow_start() {
+    let mut buffer = [0xa5; 8];
+    assert_eq!(
+        encode_flow_request_into(FlowRequest::Udp, &mut buffer).unwrap(),
+        1
+    );
+    assert_eq!(buffer, [1, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5]);
+}

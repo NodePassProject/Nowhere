@@ -178,3 +178,52 @@ async fn socks_ingress_tcp_half_close_and_udp_reuse_across_carriers_and_morph() 
     tcp_task.abort();
     udp_task.abort();
 }
+
+#[tokio::test]
+async fn socks_association_reopens_after_portal_udp_idle() {
+    let h = Harness::configured_runtime("direct", false, "127.0.0.1", |runtime| {
+        runtime.udp_idle_timeout = Duration::from_millis(100);
+    })
+    .await;
+    let reservation = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = reservation.local_addr().unwrap();
+    let mut url = h.url("vector", "udp", false);
+    url.query_pairs_mut()
+        .append_pair("in", &endpoint.to_string());
+    let vector = crate::Vector::new(url, Logger).unwrap();
+    drop(reservation);
+    let serving = tokio::spawn(vector.run());
+    let (_control, relay) = request(endpoint, 3, 0).await;
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let (target, echo) = udp_echo().await;
+    let address = SocksAddress::from_target(&target);
+    let mut packet = Vec::new();
+    for bytes in [b"first".as_slice(), b"reopened"] {
+        encode_udp_packet_into(&mut packet, &address, bytes).unwrap();
+        socket.send_to(&packet, relay).await.unwrap();
+        let mut reply = [0; 64];
+        let (size, _) = tokio::time::timeout(Duration::from_secs(3), socket.recv_from(&mut reply))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(decode_udp_packet(&reply[..size]).unwrap().1, bytes);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while h
+                .inner
+                .forward
+                .stats
+                .udp_active
+                .load(std::sync::atomic::Ordering::Relaxed)
+                != 0
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    serving.abort();
+    echo.abort();
+    h.close().await;
+}
