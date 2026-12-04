@@ -241,8 +241,8 @@ degrade service and require operational intervention. QUIC requires Retry for
 unvalidated addresses and ignores arrivals when admission is full.
 
 After authentication, receive windows are raised to the selected QUIC profile.
-Business resources remain bounded by target Flow permits, Stream credit,
-UDP queues, reassembly reservations and transport receive buffers. See
+Business Flow permits, Stream credit, UDP queues, reassembly reservations
+and transport receive buffers bound resources after authentication. See
 [Configuration](configuration.md#runtime-environment) for runtime settings.
 
 UDP DATAGRAM bypasses Stream flow control. Unknown, pre-READY and unauthenticated
@@ -270,8 +270,9 @@ QUIC Egress registration bounds Stream acquisition, AuthFrame sending and the
 complete ACCEPTED reply with one handshake deadline. See
 [Egress ownership](egress.md#registration-ownership-and-lifetime).
 
-DNS and target sockets belong to the selected exit. Explicit source binding
-errors fail the dial and do not retry with an automatic source.
+DNS and target sockets belong to the selected exit. Direct UDP receives
+from any sender that reaches its bound socket and forwards the actual source
+IP and port. The dial policy governs the local bind addresses.
 
 ## Local IPC
 

@@ -29,7 +29,7 @@ the command exits unsuccessfully. When no instances are discovered, it reports
 | Display | Meaning |
 |---|---|
 | Role, PID, instance ID and endpoint | Process identity |
-| TCP/UDP upload and download | Per-process cumulative logical payload |
+| TCP/UDP upload and download | Per-process TCP payload and UDP address plus payload |
 | TCP/UDP Flows | Active business Flow owners |
 
 Counters continue without clients. [JSON IPC](telemetry.md) carries statistics;
@@ -102,7 +102,8 @@ See [Egress](egress.md).
 
 | Failure | Effect |
 |---|---|
-| Ordinary setup or forwarding failure | Ends the affected Flow |
+| Flow setup or transport failure | Ends the affected Flow |
+| Invalid UDP address or per-datagram delivery failure | Drops the affected datagram |
 | Authentication or business Stream direction violation | Closes the connection |
 | Egress connection loss | Ends every dependent bridge |
 | UDP control FIN, RESET, STOP_SENDING, idle timeout or connection loss | Reclaims that Flow's routes and resources |

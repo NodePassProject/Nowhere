@@ -13,6 +13,7 @@ Start a trusted connection, choose a transport and place the exit.
 | [Grade Extension](grade.md) | Full and Core Morph grades and masking ranges |
 | [Cipher Extension](cipher.md) | ChaCha20-IETF and AES-128-CTR |
 | [Prelude Extension](prelude.md) | Morph TCP authentication and replay protection; Morph UDP Prelude |
+| [UDP Socket Extension](udp-socket.md) | Multi-target UDP Flows and addressed datagrams |
 | [Egress Extension](egress.md) | Remote-exit deployment, lifecycle and Wire rules |
 
 ## Run and observe

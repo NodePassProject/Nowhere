@@ -87,9 +87,9 @@ For TLS, authentication, registration and the sole Flow share the connection:
 ```text
 Egress → Portal: AuthFrame
 Egress ← Portal: ACCEPTED or BUSY
-Egress ← Portal: FlowStart + Target
+Egress ← Portal: Request
 Egress → Portal: SetupResult
-Egress ↔ Portal: Payload after READY
+Egress ↔ Portal: TCP payload or UoT datagrams after READY
 ```
 
 For QUIC, registration uses client bidirectional Stream 0 and the reply is
@@ -138,13 +138,15 @@ These labels identify connections in the example, not protocol instance IDs.
 
 When no connection is available, Flow setup waits for registration within the
 `NOW_FLOW_SETUP_TIMEOUT` operation budget. Selection, claim, request writing and
-result reading share that budget. Once a connection has been selected,
-any setup or forwarding failure ends that Flow: Portal does not retry another
-Egress, change carrier, fall back locally or migrate active traffic.
+result reading share that budget. Portal binds the Flow to the selected
+connection. A setup or transport failure ends that Flow. Datagram-level
+delivery failures at the UDP outlet drop the affected datagram.
 
-For either carrier, `FlowStart + Target`, `SetupResult`, TCP half-close and UDP
-semantics follow Core. TLS carries UDP using Core stream framing; QUIC uses
-business Streams and DATAGRAMs. There is no mux or additional control protocol. Invalid requests and resource/dial failures affect the selected Flow.
+For either carrier, TCP Request, SetupResult and TCP half-close follow Core.
+The [UDP Socket Extension](udp-socket.md) defines the UDP Request and addressed
+datagram body. TLS carries those datagrams in UoT and QUIC uses business Streams
+and DATAGRAMs. Invalid requests and resource or setup failures affect the
+selected Flow.
 
 ## UDP identity and bridging
 

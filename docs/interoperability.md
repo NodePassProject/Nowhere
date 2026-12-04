@@ -1,11 +1,8 @@
 # Interoperability
 
 Validate independent Nowhere Protocol implementations against Nowhere's Rust
-runtime. The [Core specification entry](protocol.md) identifies the Wire
-baseline. The [Prelude Extension](prelude.md) defines Morph TCP bootstrap
-authentication and the per-socket UDP Prelude; the [Egress Extension](egress.md)
-defines remote-exit behavior.
-This guide describes integration and validation, not a second Wire specification.
+runtime. The [protocol reference](protocol.md) describes the Wire contracts for
+authentication, Morph, Flow framing, addressed UDP and remote exits.
 
 ## Contents
 
@@ -32,21 +29,28 @@ Exercise both TLS and QUIC with TCP and UDP payloads. Include authentication-onl
 Stream 0, a pipelined first request, partial reads, reserved-bit decoding, TCP
 half-close, rejection before READY and failure isolation after READY.
 
-A standard Vector uses the same Core protocol when Portal selects Egress as its
-exit. It does not implement registration or reverse Stream initiation. Egress
-peers separately test the [registration barrier](egress.md#registration),
+Vector uses the same Request and data formats with all Portal outlets.
+Egress peers test the [registration barrier](egress.md#registration),
 role-direction rejection and [registration ownership](egress.md#registration-ownership-and-lifetime).
 
 ## UDP delivery and lifetime
 
-Validate empty packets, Stream-derived ID boundaries, fragmented payloads,
+Validate multiple destinations on one Flow, actual return addresses, empty
+UDP payloads, Stream-derived ID boundaries, fragmented addressed datagrams,
 out-of-order delivery, duplicate/conflicting fragments and unknown or not-yet-ready
 routes. Missing QUIC DATAGRAM capability must not trigger a hidden carrier fallback.
 
 Exercise control-stream FIN, reset and STOP_SENDING without relying on a CLOSE
 DATAGRAM. Reassembly and queue pressure must not prevent unrelated Flows from
-making progress. For Egress, validate both bridge legs and disconnect cleanup;
-reconnection must not recover a previous Flow.
+making progress. For Egress, validate both bridge legs and verify that
+disconnect cleanup releases the associated Flows.
+
+Anywhere delivers IP replies to the tunnel with their source address and port.
+A Flow for a Synthetic IP preserves that address on return. In the fixed-target
+adapter used for chained UDP, numeric targets require an exact source IP and port
+match. A Domain target accepts its own name or a numeric source on the target port.
+For a numeric reply to a Domain target, only the source port is checked.
+The adapter uses the address in the datagram without a DNS lookup.
 
 ## Morph
 

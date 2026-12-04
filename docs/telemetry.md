@@ -139,8 +139,8 @@ Snapshot contains exactly six integer fields:
 |---|---|
 | `tcp_upload_bytes` | Cumulative TCP payload toward the target |
 | `tcp_download_bytes` | Cumulative TCP payload toward the Vector |
-| `udp_upload_bytes` | Cumulative UDP payload toward the target |
-| `udp_download_bytes` | Cumulative UDP payload toward the Vector |
+| `udp_upload_bytes` | Cumulative UDP address and payload bytes toward the outlet |
+| `udp_download_bytes` | Cumulative UDP address and payload bytes toward the Vector |
 | `tcp_active` | Currently owned TCP business Flows |
 | `udp_active` | Currently owned UDP business Flows |
 
@@ -162,9 +162,9 @@ Snapshot contains exactly six integer fields:
 
 Upload follows Vector → Portal → optional Egress → Target. Download follows
 the reverse direction. Protocol framing, authentication, Morph, encryption,
-QUIC control traffic and retransmissions do not contribute to logical payload
-counters. A UDP association may own several target Flows. A target Flow becomes
-active after setup; its owner releases the count on completion or cancellation.
+QUIC control traffic and retransmissions are outside the byte counts. A
+Vector SOCKS5 UDP association owns at most one active NW3 Flow. A Flow
+counts as active after setup and leaves the count on completion or cancellation.
 
 Counters accumulate from process startup even without IPC clients. Each process
 accounts for its own work. Adding Portal, Vector and Egress totals does not yield
