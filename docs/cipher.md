@@ -5,8 +5,8 @@ AES-128-CTR. TLS and QUIC provide authentication and integrity. Enabled
 peers select the same Cipher through local configuration. The wire format
 carries no Cipher identifier and peers do not negotiate a Cipher.
 
-ChaCha20-IETF (`cipher=chacha`) is the default. Select `cipher=aes` on both
-peers to use AES-128-CTR. Both ciphers use the byte ranges specified by the
+AES-128-CTR (`cipher=aes`) is the default. Select `cipher=chacha` on both
+peers to use ChaCha20-IETF. Both ciphers use the byte ranges specified by the
 [Grade Extension](grade.md).
 
 ## Keystream

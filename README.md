@@ -63,7 +63,7 @@ Compare this fingerprint with Portal's startup log obtained through a trusted
 channel, then set `pin=<sha256>`:
 
 ```bash
-./target/release/nowhere fingerprint "nowhere://<generated-key>@portal.example:2000?morph=1"
+./target/release/nowhere fingerprint "nowhere://<generated-key>@portal.example:2000"
 ```
 
 ### 5. Connect applications
@@ -135,7 +135,7 @@ the Core contract and documents Nowhere's extensions.
 
 ### Wire masking
 
-Full Morph with ChaCha20-IETF is the default. Core Morph masks selected byte ranges.
+Core Morph with AES-128-CTR is the default and masks selected byte ranges.
 Set `morph=0` to disable Morph. With Morph enabled, peers use the same
 [grade](docs/grade.md) and [cipher](docs/cipher.md).
 

@@ -22,11 +22,11 @@ through.
 
 | `grade` | Masking with Morph enabled |
 | --- | --- |
-| `full` (default) | All TLS stream or QUIC Datagram bytes |
-| `core` | TLS Record headers and selected TLS and QUIC bytes |
+| `full` | All TLS stream or QUIC Datagram bytes |
+| `core` (default) | TLS Record headers and selected TLS and QUIC bytes |
 
-Both grades support ChaCha20-IETF (`cipher=chacha`, the default) and
-AES-128-CTR (`cipher=aes`). Grade and Cipher are validated independently
+Both grades support AES-128-CTR (`cipher=aes`, the default) and
+ChaCha20-IETF (`cipher=chacha`). Grade and Cipher are validated independently
 of the enable switch and apply only when Morph is enabled.
 
 ## Directional keys

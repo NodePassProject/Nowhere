@@ -87,12 +87,17 @@ Share links use a compact host and port:
 
 ```text
 nowhere://KEY@HOST:PORT
-nowhere://KEY@HOST:PORT?net=udp&morph=1&grade=core&cipher=aes#NAME
+nowhere://KEY@HOST:PORT?net=udp#NAME
+nowhere://KEY@HOST:PORT?grade=full&cipher=chacha#NAME
 ```
 
 Share links do not accept carrier paths. Use a concrete DNS name, IPv4 address
 or bracketed IPv6 address. A display name as `#NAME` is recommended.
 Percent-encode spaces and reserved characters in names.
+
+Omit parameters that use their defaults. Leave out the `?` when there are
+no query parameters. With Morph disabled, share links need only `morph=0`
+and the carrier if it differs from the default.
 
 Optional parameters:
 
@@ -100,12 +105,12 @@ Optional parameters:
 |---|---|---|---|
 | `net` | `tcp` or `udp` | `tcp` | Client carrier: TLS or QUIC |
 | `morph` | `0` or `1` | `1` | Morph enable switch. Peers must agree. |
-| `grade` | `full` or `core` | `full` | [Masking grade](grade.md#configuration) for enabled Morph |
-| `cipher` | `chacha` or `aes` | `chacha` | [Masking algorithm](cipher.md) for enabled Morph |
+| `grade` | `full` or `core` | `core` | [Masking grade](grade.md#configuration) for enabled Morph |
+| `cipher` | `chacha` or `aes` | `aes` | [Masking algorithm](cipher.md) for enabled Morph |
 
-The `fingerprint` command additionally accepts `sni` and requires an explicit
-`morph=0` or `morph=1`. Match Portal's switch and, when enabled, its Grade
-and Cipher. Inspection uses TCP/TLS even when the link specifies `net=udp`.
+The `fingerprint` command uses the defaults above and additionally accepts
+`sni`. Match Portal's Morph switch and, when enabled, its Grade and Cipher.
+Inspection uses TCP/TLS even when the link specifies `net=udp`.
 With Morph enabled, inspection validates `NOW_MORPH_TCP_PRELUDE`. See
 [Operations](operations.md#diagnose-target-setup). Client applications define
 their own support for additional share-link parameters.
@@ -128,8 +133,8 @@ Portal listens on `ENDPOINT` and uses one fixed `out` for all Flows.
 | `dial4` | IPv4 literal or `auto` | `auto` | IPv4 outbound source binding |
 | `dial6` | IPv6 literal or `auto` | `auto` | IPv6 outbound source binding; IPv4-mapped addresses are invalid |
 | `morph` | `0` or `1` | `1` | Morph enable switch. Peers must agree. |
-| `grade` | `full` or `core` | `full` | [Masking grade](grade.md#configuration) for enabled Morph |
-| `cipher` | `chacha` or `aes` | `chacha` | [Masking algorithm](cipher.md) for enabled Morph |
+| `grade` | `full` or `core` | `core` | [Masking grade](grade.md#configuration) for enabled Morph |
+| `cipher` | `chacha` or `aes` | `aes` | [Masking algorithm](cipher.md) for enabled Morph |
 | `rate` | `0..=2147483647` Mbps | `0` | Vector-to-Target upload limit; `0` disables it |
 | `etar` | `0..=2147483647` Mbps | `0` | Target-to-Vector download limit; `0` disables it |
 
@@ -175,8 +180,8 @@ Vector connects to Portal over the carrier selected by `ENDPOINT`.
 | `sni` | ASCII DNS name, empty or `none` | Endpoint host | Verified server name; empty or `none` uses the host |
 | `pin` | 64 lowercase hexadecimal characters, empty or `none` | System CA and hostname verification | Exact certificate SHA-256; empty or `none` uses normal verification |
 | `morph` | `0` or `1` | `1` | Morph enable switch. Peers must agree. |
-| `grade` | `full` or `core` | `full` | [Masking grade](grade.md#configuration) for enabled Morph |
-| `cipher` | `chacha` or `aes` | `chacha` | [Masking algorithm](cipher.md) for enabled Morph |
+| `grade` | `full` or `core` | `core` | [Masking grade](grade.md#configuration) for enabled Morph |
+| `cipher` | `chacha` or `aes` | `aes` | [Masking algorithm](cipher.md) for enabled Morph |
 | `rate` | `0..=2147483647` Mbps | `0` | Vector-to-Target upload limit; `0` disables it |
 | `etar` | `0..=2147483647` Mbps | `0` | Target-to-Vector download limit; `0` disables it |
 
@@ -216,8 +221,8 @@ target access. The `HOST:PORT` shorthand selects QUIC.
 | `dial4` | IPv4 literal or `auto` | `auto` | IPv4 target source binding |
 | `dial6` | IPv6 literal or `auto` | `auto` | IPv6 target source binding; IPv4-mapped addresses are invalid |
 | `morph` | `0` or `1` | `1` | Morph enable switch. Peers must agree. |
-| `grade` | `full` or `core` | `full` | [Masking grade](grade.md#configuration) for enabled Morph |
-| `cipher` | `chacha` or `aes` | `chacha` | [Masking algorithm](cipher.md) for enabled Morph |
+| `grade` | `full` or `core` | `core` | [Masking grade](grade.md#configuration) for enabled Morph |
+| `cipher` | `chacha` or `aes` | `aes` | [Masking algorithm](cipher.md) for enabled Morph |
 | `rate` | `0..=2147483647` Mbps | `0` | Vector-to-Target upload limit; `0` disables it |
 | `etar` | `0..=2147483647` Mbps | `0` | Target-to-Vector download limit; `0` disables it |
 
@@ -252,8 +257,8 @@ A dash means that the role does not recognize the parameter.
 | `dial4` | IPv4 literal, `auto` | `auto` | Yes | — | Yes |
 | `dial6` | IPv6 literal, `auto` | `auto` | Yes | — | Yes |
 | `morph` | `0`, `1` | `1` | Yes | Yes | Yes |
-| `grade` | `full`, `core` | `full` | Yes | Yes | Yes |
-| `cipher` | `chacha`, `aes` | `chacha` | Yes | Yes | Yes |
+| `grade` | `full`, `core` | `core` | Yes | Yes | Yes |
+| `cipher` | `chacha`, `aes` | `aes` | Yes | Yes | Yes |
 | `rate` | `0..=2147483647` Mbps | `0` | Yes | Yes | Yes |
 | `etar` | `0..=2147483647` Mbps | `0` | Yes | Yes | Yes |
 

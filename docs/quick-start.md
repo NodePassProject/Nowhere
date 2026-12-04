@@ -55,11 +55,11 @@ new fingerprint and update pinned clients. For a persistent certificate, use
 Read the presented certificate over TCP/TLS:
 
 ```sh
-./target/release/nowhere fingerprint "nowhere://KEY@relay.example:2000?morph=1"
+./target/release/nowhere fingerprint "nowhere://KEY@relay.example:2000"
 ```
 
-If Portal uses AES-128-CTR, include `cipher=aes` in the fingerprint URL
-and in each Morph-enabled client configuration.
+If Portal uses a non-default Grade or Cipher, include the same choice in the
+fingerprint URL and each Morph-enabled client configuration.
 
 Compare the result with Portal's fingerprint obtained through a trusted channel,
 such as its startup log on a host you control. Use the matching value for `pin`.
