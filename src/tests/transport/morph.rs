@@ -6,6 +6,14 @@
 use super::*;
 
 impl MorphKeys {
+    pub(crate) fn full_chacha(shared_key: &[u8]) -> Self {
+        Self {
+            grade: MorphGrade::Full,
+            cipher: MorphCipher::ChaCha,
+            ..Self::derive(shared_key)
+        }
+    }
+
     pub(crate) fn core_aes(shared_key: &[u8]) -> Self {
         Self {
             grade: MorphGrade::Core,

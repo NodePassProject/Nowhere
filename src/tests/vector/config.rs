@@ -37,8 +37,8 @@ fn defaults_and_unknown_options_are_ignored() {
             ("sni".into(), "localhost".into()),
             ("pin".into(), "none".into()),
             ("morph".into(), "1".into()),
-            ("grade".into(), "full".into()),
-            ("cipher".into(), "chacha".into()),
+            ("grade".into(), "core".into()),
+            ("cipher".into(), "aes".into()),
             ("rate".into(), "0".into()),
             ("etar".into(), "0".into()),
         ])
@@ -247,12 +247,16 @@ fn probe_and_fingerprint_use_decoded_key_bytes() {
 fn effective_url_reports_morph_switch_grade_and_cipher() {
     let udp_keys = MorphKeys::derive(b"0123456789abcdef0123456789abcdef").udp_keys();
     for (query, expected) in [
-        ("", "morph=1&grade=full&cipher=chacha"),
+        ("", "morph=1&grade=core&cipher=aes"),
         (
-            "morph=1&morph=2&cipher=aes",
+            "morph=1&morph=2&grade=full",
             "morph=1&grade=full&cipher=aes",
         ),
-        ("grade=core", "morph=1&grade=core&cipher=chacha"),
+        ("cipher=chacha", "morph=1&grade=core&cipher=chacha"),
+        (
+            "grade=full&cipher=chacha",
+            "morph=1&grade=full&cipher=chacha",
+        ),
         (
             "%67rade=full&grade=%63ore&grade=%ZZ&%63ipher=chacha&cipher=%61es&cipher=%ZZ",
             "morph=1&grade=core&cipher=aes",

@@ -10,10 +10,6 @@ async fn fingerprint_rejects_invalid_raw_share_links_before_network_access() {
     const KEY: &str = "0123456789abcdef0123456789abcdef";
     for (raw, expected) in [
         (
-            format!("nowhere://{KEY}@localhost:2000"),
-            "fingerprint requires morph=0 or morph=1",
-        ),
-        (
             format!("nowhere://{KEY}@localhost:2000?morph=2&grade=core"),
             "morph must be 0 or 1",
         ),

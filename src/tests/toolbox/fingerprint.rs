@@ -91,15 +91,12 @@ fn fingerprint_share_links_decode_keys_and_ignore_display_names_and_flow_options
 }
 
 #[test]
-fn fingerprint_defaults_carrier_and_requires_morph() {
+fn fingerprint_defaults_to_tcp_with_core_aes() {
     for (query, expected) in [
-        ("", "fingerprint requires morph=0 or morph=1"),
-        ("net=udp", "fingerprint requires morph=0 or morph=1"),
         ("net=&morph=0", "net must be tcp or udp"),
         ("net=invalid&net=tcp&morph=0", "net must be tcp or udp"),
         ("net=tcp&morph=", "morph must be 0 or 1"),
         ("net=tcp&morph=invalid&morph=0", "morph must be 0 or 1"),
-        ("grade=core", "fingerprint requires morph=0 or morph=1"),
         ("morph=0&grade=bad", "grade must be full or core"),
         ("morph=0&cipher=bad", "cipher must be chacha or aes"),
     ] {
@@ -114,14 +111,26 @@ fn fingerprint_defaults_carrier_and_requires_morph() {
         assert!(!message.contains("secret"), "{message}");
         assert!(!message.contains("localhost"), "{message}");
     }
-    for (query, morph) in [("?morph=0", false), ("?morph=1", true)] {
+    for (suffix, expected) in [
+        ("", "morph=1&grade=core&cipher=aes"),
+        ("#NAME", "morph=1&grade=core&cipher=aes"),
+        ("?net=udp", "morph=1&grade=core&cipher=aes"),
+        (
+            "?grade=full&cipher=chacha",
+            "morph=1&grade=full&cipher=chacha",
+        ),
+        ("?morph=0", "morph=0"),
+    ] {
         let url = Url::parse(&format!(
-            "nowhere://0123456789abcdef0123456789abcdef@localhost:2000{query}"
+            "nowhere://0123456789abcdef0123456789abcdef@localhost:2000{suffix}"
         ))
         .unwrap();
         let config = PortalClientConfig::from_fingerprint_url(&url).unwrap();
         assert_eq!(config.net, crate::vector::config::CarrierMode::Tcp);
-        assert_eq!(config.morph_keys.is_some(), morph);
+        assert_eq!(
+            crate::transport::MorphKeys::effective_query(config.morph_keys.as_ref()),
+            expected
+        );
     }
 }
 

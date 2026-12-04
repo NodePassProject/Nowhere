@@ -79,7 +79,7 @@ fn tcp_empty_io_is_immediately_ready_after_bootstrap() {
 
 #[tokio::test]
 async fn tcp_limits_each_cipher_direction_without_touching_the_other() {
-    let keys = MorphKeys::derive(b"shared");
+    let keys = MorphKeys::full_chacha(b"shared");
     let nonce = [17; NONCE_LEN];
     let (client_io, mut peer) = tokio::io::duplex(64);
     let mut client = MorphTcpStream::initialized_for_test(client_io, &keys, nonce, true);
@@ -115,7 +115,7 @@ async fn tcp_limits_each_cipher_direction_without_touching_the_other() {
 
 #[tokio::test]
 async fn tcp_partial_reads_at_the_cipher_limit_preserve_existing_buffer_contents() {
-    let keys = MorphKeys::derive(b"shared");
+    let keys = MorphKeys::full_chacha(b"shared");
     let nonce = [18; NONCE_LEN];
     let (client_io, mut peer) = tokio::io::duplex(64);
     let mut client = MorphTcpStream::initialized_for_test(client_io, &keys, nonce, true);
@@ -221,7 +221,7 @@ async fn tcp_emits_fixed_authenticated_prelude_nonce_and_ciphertext_vector() {
         written: written.clone(),
         outcomes: Default::default(),
     };
-    let keys = MorphKeys::derive(b"shared");
+    let keys = MorphKeys::full_chacha(b"shared");
     let prelude = [0x7f; TCP_PRELUDE_LEN];
     let nonce = [0x23; NONCE_LEN];
     let authentication = AuthenticatedPrelude {
@@ -265,7 +265,7 @@ async fn fade_bootstrap_preserves_wire_layout_and_order_across_partial_writes() 
             WriteOutcome::Accept(10),
         ])),
     };
-    let keys = MorphKeys::derive(b"shared");
+    let keys = MorphKeys::full_chacha(b"shared");
     let prelude = PreludePolicy::Fade.generate_tcp().unwrap();
     let nonce = [0x23; NONCE_LEN];
     let authentication = AuthenticatedPrelude {
@@ -307,7 +307,7 @@ fn tcp_waits_for_write_readiness_before_copying_or_xoring() {
         written: written.clone(),
         outcomes: Default::default(),
     };
-    let keys = MorphKeys::derive(b"shared");
+    let keys = MorphKeys::full_chacha(b"shared");
     let mut client = MorphTcpStream::initialized_for_test(inner, &keys, [11; NONCE_LEN], true);
     let waker = Waker::noop();
     let mut context = Context::from_waker(waker);
