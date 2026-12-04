@@ -9,14 +9,13 @@ mod io;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
 use bytes::Bytes;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::common::BudgetedDatagram;
-use crate::protocol::{FlowKind, Target};
+use crate::protocol::FlowRequest;
 use crate::transport::{QuicConnection, Stats, UdpRoute};
 
 use self::framing::UotReadState;
@@ -169,17 +168,6 @@ impl UdpTunnel {
         self.cancel.clone()
     }
 
-    pub(crate) async fn send(&mut self, payload: &[u8]) -> Result<bool> {
-        self.sender.send(payload).await
-    }
-
-    pub(crate) async fn recv_into(
-        &mut self,
-        payload: &mut Vec<u8>,
-    ) -> Result<Option<ReceivedUdpPacket>> {
-        self.receiver.recv_into(payload).await
-    }
-
     pub(crate) fn split_mut(&mut self) -> (&mut UdpTunnelSender, &mut UdpTunnelReceiver) {
         (&mut self.sender, &mut self.receiver)
     }
@@ -213,10 +201,9 @@ impl Drop for UdpTunnel {
 
 pub(crate) async fn open_udp(
     client: Arc<PortalClient>,
-    target: &Target,
 ) -> std::result::Result<UdpTunnel, OpenFlowError> {
     if client.config.net == super::config::CarrierMode::Tcp {
-        let (reader, writer, guard) = client.open_tls_flow(FlowKind::Udp, target).await?;
+        let (reader, writer, guard) = client.open_tls_flow(FlowRequest::Udp).await?;
         Ok(UdpTunnel::stream(
             reader,
             writer,
@@ -226,7 +213,7 @@ pub(crate) async fn open_udp(
             client.config.handshake_timeout,
         ))
     } else {
-        let flow = client.open_quic_flow(FlowKind::Udp, target).await?;
+        let flow = client.open_quic_flow(FlowRequest::Udp).await?;
         let (route, datagrams) = flow.udp.expect("UDP Flow route");
         let tunnel = UdpTunnel::quic(
             route,

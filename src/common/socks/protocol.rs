@@ -16,12 +16,10 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use crate::protocol::Target;
 
-use address::decode_address;
-
 pub(crate) use address::{encode_address, read_address};
 pub(crate) use handshake::{authenticate, negotiate};
 pub(crate) use request::{read_request, send_command, write_reply};
-pub(crate) use udp::{decode_udp_packet, encode_udp_packet_into, parse_udp_header, udp_header};
+pub(crate) use udp::{unwrap_socks_datagram, wrap_socks_datagram};
 
 pub(crate) const SOCKS_VERSION: u8 = 5;
 const AUTH_VERSION: u8 = 1;

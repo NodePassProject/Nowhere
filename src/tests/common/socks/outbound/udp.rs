@@ -32,9 +32,8 @@ async fn udp_associate_wraps_payload_and_keeps_control_alive() {
         let mut packet = [0u8; 512];
         for expected in [b"hello".as_slice(), b"bye".as_slice()] {
             let (size, peer) = relay.recv_from(&mut packet).await.unwrap();
-            let (header_len, fragment) = parse_udp_header(&packet[..size]).unwrap();
-            assert_eq!(fragment, 0);
-            assert_eq!(&packet[header_len..size], expected);
+            let (_, payload) = decode_udp_packet(&packet[..size]).unwrap();
+            assert_eq!(payload, expected);
             if expected == b"hello" {
                 let mut fragmented = packet[..size].to_vec();
                 fragmented[2] = 1;
@@ -49,20 +48,19 @@ async fn udp_associate_wraps_payload_and_keeps_control_alive() {
 
     let config = parse(&format!("portal://secret@127.0.0.1:2000?out={endpoint}")).unwrap();
     let dialer = OutboundDialer::new("127.0.0.1".into(), config);
-    let target = Target::domain("dns.test", 53).unwrap();
-    let socket = dialer
-        .dial_udp_target(&target, Duration::from_secs(2))
-        .await
-        .unwrap();
+    let socket = dialer.open_udp(Duration::from_secs(2)).await.unwrap();
     let mut packet = Vec::new();
-    assert_eq!(socket.send(b"hello", &mut packet).await.unwrap(), 5);
-    let payload = socket.recv().await.unwrap();
-    assert_eq!(payload, b"hello");
+    let hello = addressed_datagram(&Target::domain("dns.test", 53).unwrap(), b"hello");
+    assert!(socket.send(&hello, &mut packet).await);
+    let mut payload = Vec::new();
+    socket.recv_into(&mut payload).await.unwrap();
+    assert_eq!(payload, hello);
     let capacity = packet.capacity();
-    assert_eq!(socket.send(b"bye", &mut packet).await.unwrap(), 3);
+    let bye = addressed_datagram(&Target::domain("other.io", 54).unwrap(), b"bye");
+    assert!(socket.send(&bye, &mut packet).await);
     assert_eq!(packet.capacity(), capacity);
-    let payload = socket.recv().await.unwrap();
-    assert_eq!(payload, b"bye");
+    socket.recv_into(&mut payload).await.unwrap();
+    assert_eq!(payload, bye);
     drop(socket);
     server.await.unwrap();
 }
@@ -87,13 +85,9 @@ async fn udp_association_ends_when_control_connection_closes() {
 
     let config = parse(&format!("portal://secret@127.0.0.1:2000?out={endpoint}")).unwrap();
     let dialer = OutboundDialer::new("auto".into(), config);
-    let target = Target::domain("dns.test", 53).unwrap();
-    let socket = dialer
-        .dial_udp_target(&target, Duration::from_secs(2))
-        .await
-        .unwrap();
+    let socket = dialer.open_udp(Duration::from_secs(2)).await.unwrap();
     assert!(
-        tokio::time::timeout(Duration::from_secs(1), socket.recv())
+        tokio::time::timeout(Duration::from_secs(1), socket.recv_into(&mut Vec::new()))
             .await
             .unwrap()
             .is_err()
@@ -138,16 +132,8 @@ async fn each_udp_flow_uses_a_distinct_association() {
 
     let config = parse(&format!("portal://secret@127.0.0.1:2000?out={endpoint}")).unwrap();
     let dialer = OutboundDialer::new("auto".into(), config);
-    let first_target = Target::domain("one.test", 53).unwrap();
-    let first = dialer
-        .dial_udp_target(&first_target, Duration::from_secs(2))
-        .await
-        .unwrap();
-    let second_target = Target::domain("two.test", 53).unwrap();
-    let second = dialer
-        .dial_udp_target(&second_target, Duration::from_secs(2))
-        .await
-        .unwrap();
+    let first = dialer.open_udp(Duration::from_secs(2)).await.unwrap();
+    let second = dialer.open_udp(Duration::from_secs(2)).await.unwrap();
     drop((first, second));
     server.await.unwrap();
 }

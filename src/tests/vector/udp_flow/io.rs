@@ -41,13 +41,11 @@ fn owned_quic_packet_retains_budget_until_consumed() {
 #[tokio::test]
 async fn owned_quic_receive_does_not_allocate_stream_storage() {
     let (sender, datagrams) = tokio::sync::mpsc::channel(1);
-    let budget = Arc::new(tokio::sync::Semaphore::new(9));
-    let permit = crate::common::reserve_udp_budget(budget.clone(), 9).unwrap();
+    let body = b"\x01\x7f\x00\x00\x01\x00\x35ok";
+    let budget = Arc::new(tokio::sync::Semaphore::new(body.len()));
+    let permit = crate::common::reserve_udp_budget(budget.clone(), body.len()).unwrap();
     sender
-        .send(BudgetedDatagram::new(
-            Bytes::from_static(b"zero-copy"),
-            permit,
-        ))
+        .send(BudgetedDatagram::new(Bytes::from_static(body), permit))
         .await
         .unwrap();
     let mut receiver = UdpTunnelReceiver {
@@ -58,7 +56,7 @@ async fn owned_quic_receive_does_not_allocate_stream_storage() {
     };
     let mut buffer = Vec::new();
     let packet = receiver.recv_into(&mut buffer).await.unwrap().unwrap();
-    assert_eq!(packet.payload(&buffer), b"zero-copy");
+    assert_eq!(packet.payload(&buffer), body);
     assert_eq!(buffer.capacity(), 0);
     assert_eq!(budget.available_permits(), 0);
     drop(packet);

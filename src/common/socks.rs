@@ -20,10 +20,13 @@ pub(crate) use protocol::{
     COMMAND_BIND, COMMAND_CONNECT, COMMAND_UDP_ASSOCIATE, REPLY_ADDRESS_NOT_SUPPORTED,
     REPLY_COMMAND_NOT_SUPPORTED, REPLY_CONNECTION_NOT_ALLOWED, REPLY_GENERAL_FAILURE,
     REPLY_HOST_UNREACHABLE, REPLY_NETWORK_UNREACHABLE, REPLY_SUCCEEDED, SocksAddress, authenticate,
-    decode_udp_packet, encode_udp_packet_into, read_request, write_reply,
+    read_request, unwrap_socks_datagram, wrap_socks_datagram, write_reply,
 };
-pub(crate) use udp::OutboundUdpSocket;
+pub(crate) use udp::{OutboundUdpSocket, udp_packet_error};
 
 #[cfg(test)]
 #[path = "../tests/common/socks/support.rs"]
 mod test_support;
+
+#[cfg(test)]
+pub(crate) use udp::{decode_udp_packet, encode_udp_packet_into};

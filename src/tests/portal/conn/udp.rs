@@ -3,7 +3,7 @@
 
 //! Portal udp connection regression tests.
 
-use crate::protocol::test_support::encode_udp_data;
+use crate::protocol::test_support::{addressed_datagram, encode_udp_data};
 
 use super::*;
 
@@ -25,14 +25,15 @@ async fn persistent_udp_control_fin_reclaims_without_close_datagram() {
             .await
             .is_err()
     );
-    let frame = encode_udp_data(id, b"packet").unwrap();
+    let body = addressed_datagram(&target, b"packet");
+    let frame = encode_udp_data(id, &body).unwrap();
     q.send_datagram(bytes::Bytes::from(frame)).unwrap();
     let response = tokio::time::timeout(Duration::from_secs(1), q.read_datagram())
         .await
         .unwrap()
         .unwrap();
     assert!(
-        matches!(crate::protocol::decode_udp_frame_owned(response).unwrap(),crate::protocol::OwnedUdpFrame::Data {payload,..} if payload==b"packet"[..])
+        matches!(crate::protocol::decode_udp_frame_owned(response).unwrap(),crate::protocol::OwnedUdpFrame::Data {payload,..} if payload==body)
     );
     send.finish().unwrap();
     tokio::time::timeout(Duration::from_secs(2), recv.read_to_end(0))
@@ -179,24 +180,29 @@ async fn a_full_udp_flow_queue_does_not_block_another_flow_and_counters_reclaim(
     let h = Harness::new("direct", false).await;
     let (target, echo) = udp_echo().await;
     let client = h.client("udp", false);
-    let mut slow = crate::vector::udp_flow::open_udp(client.clone(), &target)
+    let mut slow = crate::vector::udp_flow::open_udp(client.clone())
         .await
         .unwrap();
-    let mut fast = crate::vector::udp_flow::open_udp(client.clone(), &target)
+    let mut fast = crate::vector::udp_flow::open_udp(client.clone())
         .await
         .unwrap();
     for i in 0..256 {
-        assert!(slow.send(&vec![i as u8; 256]).await.unwrap());
+        assert!(
+            slow.send(&addressed_datagram(&target, &[i as u8; 256]))
+                .await
+                .unwrap()
+        );
         tokio::time::sleep(Duration::from_micros(100)).await;
     }
-    assert!(fast.send(b"independent").await.unwrap());
+    let body = addressed_datagram(&target, b"independent");
+    assert!(fast.send(&body).await.unwrap());
     let mut buffer = Vec::new();
     let packet = tokio::time::timeout(Duration::from_secs(1), fast.recv_into(&mut buffer))
         .await
         .unwrap()
         .unwrap()
         .unwrap();
-    assert_eq!(packet.payload(&buffer), b"independent");
+    assert_eq!(packet.payload(&buffer), body);
     assert_eq!(
         client
             .stats
@@ -253,7 +259,8 @@ async fn datagrams_queued_before_auth_cannot_become_first_udp_flow_payload() {
             .await
             .is_err()
     );
-    q.send_datagram(encode_udp_data(1, b"ready").unwrap().into())
+    let body = addressed_datagram(&Target::Ip(target.local_addr().unwrap()), b"ready");
+    q.send_datagram(encode_udp_data(1, &body).unwrap().into())
         .unwrap();
     let (size, _) = tokio::time::timeout(Duration::from_secs(1), target.recv_from(&mut buffer))
         .await

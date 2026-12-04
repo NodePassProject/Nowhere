@@ -14,11 +14,12 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use url::Url;
 
+use crate::common::decode_udp_packet;
 use crate::protocol::Target;
+use crate::protocol::test_support::addressed_datagram;
 
 use super::super::protocol::{
-    ADDRESS_IPV4, AUTH_NONE, AUTH_PASSWORD, SOCKS_VERSION, encode_address, parse_udp_header,
-    read_address,
+    ADDRESS_IPV4, AUTH_NONE, AUTH_PASSWORD, SOCKS_VERSION, encode_address, read_address,
 };
 use super::super::test_support::parse;
 use super::super::{COMMAND_CONNECT, COMMAND_UDP_ASSOCIATE};

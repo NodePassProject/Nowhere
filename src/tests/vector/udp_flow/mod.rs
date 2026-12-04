@@ -5,7 +5,7 @@
 
 use std::sync::atomic::Ordering;
 
-use crate::protocol::test_support::read_udp_packet;
+use crate::protocol::test_support::{addressed_datagram, read_udp_packet};
 use crate::protocol::write_udp_packet;
 
 use super::*;
@@ -26,16 +26,18 @@ async fn stream_tunnel_reuses_receive_buffer_and_accounts_only_completed_packets
     let mut buffer = Vec::with_capacity(64);
     let pointer = buffer.as_ptr();
     for payload in [b"payload".as_slice(), b"", b"next"] {
-        write_udp_packet(&mut peer, payload).await.unwrap();
+        let body = addressed_datagram(&"127.0.0.1:53".parse().unwrap(), payload);
+        write_udp_packet(&mut peer, &[]).await.unwrap();
+        write_udp_packet(&mut peer, &body).await.unwrap();
         let packet = tunnel.recv_into(&mut buffer).await.unwrap().unwrap();
-        assert_eq!(packet.payload(&buffer), payload);
+        assert_eq!(packet.payload(&buffer), body);
         assert_eq!(buffer.as_ptr(), pointer);
-        assert!(tunnel.send(payload).await.unwrap());
-        assert_eq!(read_udp_packet(&mut peer).await.unwrap().unwrap(), payload);
+        assert!(tunnel.send(&body).await.unwrap());
+        assert_eq!(read_udp_packet(&mut peer).await.unwrap().unwrap(), body);
     }
     assert_eq!(stats.udp_active.load(Ordering::Relaxed), 1);
-    assert_eq!(stats.udp_upload_bytes.load(Ordering::Relaxed), 11);
-    assert_eq!(stats.udp_download_bytes.load(Ordering::Relaxed), 11);
+    assert_eq!(stats.udp_upload_bytes.load(Ordering::Relaxed), 32);
+    assert_eq!(stats.udp_download_bytes.load(Ordering::Relaxed), 32);
     tunnel.close().await;
     assert!(tunnel.recv_into(&mut buffer).await.unwrap().is_none());
     assert!(tunnel.send(b"closed").await.is_err());
@@ -106,4 +108,17 @@ async fn stream_close_uses_its_saved_handshake_timeout() {
         .expect("UDP close ignored its saved budget");
     assert!(started.elapsed() >= Duration::from_millis(50));
     assert!(tunnel.cancellation().is_cancelled());
+}
+
+impl UdpTunnel {
+    pub(crate) async fn send(&mut self, payload: &[u8]) -> anyhow::Result<bool> {
+        self.sender.send(payload).await
+    }
+
+    pub(crate) async fn recv_into(
+        &mut self,
+        payload: &mut Vec<u8>,
+    ) -> anyhow::Result<Option<ReceivedUdpPacket>> {
+        self.receiver.recv_into(payload).await
+    }
 }

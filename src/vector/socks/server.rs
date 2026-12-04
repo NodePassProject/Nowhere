@@ -6,34 +6,27 @@
 #[path = "udp.rs"]
 mod udp;
 
-use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::net::SocketAddr;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
 use socket2::{Domain, Protocol, Socket, Type};
-use tokio::io::AsyncReadExt;
-use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::mpsc::error::TrySendError;
-use tokio::sync::{OwnedSemaphorePermit, mpsc};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::task::JoinSet;
-use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::common::{
     COMMAND_BIND, COMMAND_CONNECT, COMMAND_UDP_ASSOCIATE, REPLY_ADDRESS_NOT_SUPPORTED,
-    REPLY_COMMAND_NOT_SUPPORTED, REPLY_CONNECTION_NOT_ALLOWED, REPLY_SUCCEEDED, SocksAddress,
-    authenticate, bind_udp_addrs, decode_udp_packet, encode_udp_packet_into, read_request,
-    udp_idle_timeout, write_reply,
+    REPLY_COMMAND_NOT_SUPPORTED, SocksAddress, authenticate, bind_udp_addrs, read_request,
+    write_reply,
 };
 
 use self::udp::run_udp_association;
 use super::super::VectorInner;
 use super::super::flow::{open_tcp, relay_tcp, to_target};
-use super::super::udp_flow::{UdpTunnel, open_udp};
 
 const TCP_LISTEN_BACKLOG: i32 = 1024;
-const SOCKS_UDP_PACKET_MAX: usize = u16::MAX as usize + 3 + 1 + 1 + 255 + 2;
 
 pub(in crate::vector) fn listen(host: &str, port: u16) -> Result<Vec<TcpListener>> {
     bind_udp_addrs(host, port)?

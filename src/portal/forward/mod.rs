@@ -17,6 +17,8 @@ use crate::portal::egress::EgressRegistry;
 use crate::protocol::{FlowKind, SetupResult};
 use crate::transport::{Buffers, RateLimiter, Stats};
 
+use self::incoming::IncomingRequest;
+
 pub(crate) use incoming::Incoming;
 
 pub(crate) enum Outlet {
@@ -83,7 +85,7 @@ impl Forwarder {
             _=self.shutdown.cancelled()=>return,
             request=tokio::time::timeout(self.runtime.handshake_timeout,incoming.request(started))=>request,
         };
-        let (kind, target) = match request {
+        let request = match request {
             Ok(Ok(Some(request))) => request,
             Ok(Ok(None)) => {
                 if matches!(&incoming,Incoming::Quic {send,connection,..} if u64::from(send.id())==0&&!connection.server_initiated)
@@ -113,9 +115,9 @@ impl Forwarder {
                 .error(format_args!("flow resource limit reached"));
             return;
         };
-        let result = match kind {
-            FlowKind::Tcp => self.tcp(incoming, &target, connection_cancel).await,
-            FlowKind::Udp => self.udp(incoming, &target, connection_cancel).await,
+        let result = match request {
+            IncomingRequest::Tcp(target) => self.tcp(incoming, &target, connection_cancel).await,
+            IncomingRequest::Udp => self.udp(incoming, connection_cancel).await,
         };
 
         if let Err(error) = result

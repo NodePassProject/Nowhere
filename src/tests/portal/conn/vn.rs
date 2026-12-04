@@ -6,7 +6,7 @@
 use chacha20::ChaCha20;
 use chacha20::cipher::{KeyIvInit, StreamCipher};
 
-use crate::protocol::test_support::encode_udp_data;
+use crate::protocol::test_support::{addressed_datagram, encode_udp_data};
 
 use super::*;
 
@@ -56,7 +56,8 @@ async fn every_supported_morph_quic_version_authenticates_and_forwards_tcp_and_u
         let id = crate::protocol::udp_flow_id(u64::from(send.id()), false).unwrap();
         request(&mut send, 1, &udp).await;
         assert_eq!(result(&mut recv).await, SetupResult::Ready);
-        q.send_datagram(encode_udp_data(id, b"supported version").unwrap().into())
+        let body = addressed_datagram(&udp, b"supported version");
+        q.send_datagram(encode_udp_data(id, &body).unwrap().into())
             .unwrap();
         let response = tokio::time::timeout(Duration::from_secs(2), q.read_datagram())
             .await
@@ -64,7 +65,7 @@ async fn every_supported_morph_quic_version_authenticates_and_forwards_tcp_and_u
             .unwrap();
         assert!(matches!(
             crate::protocol::decode_udp_frame_owned(response).unwrap(),
-            crate::protocol::OwnedUdpFrame::Data { payload, .. } if payload == b"supported version"[..]
+            crate::protocol::OwnedUdpFrame::Data { payload, .. } if payload == body
         ));
         q.close(0u32.into(), b"test");
         endpoint.wait_idle().await;

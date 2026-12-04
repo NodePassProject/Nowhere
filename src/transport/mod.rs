@@ -11,7 +11,7 @@ mod quic_runtime;
 mod rate;
 mod stats;
 
-pub(crate) use buffers::{BufferLease, Buffers, get_udp_buffer, reserve_bounded};
+pub(crate) use buffers::{Buffers, get_udp_buffer, reserve_bounded};
 pub(crate) use morph::{
     AuthenticatedPrelude, ClientPrelude, MorphKeys, MorphTcpStream, UdpRole, configure_morph_mtu,
     morph_endpoint_config, parse_morph, validate_tcp_prelude_env, validate_udp_prelude_env,

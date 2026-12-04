@@ -14,7 +14,7 @@ use anyhow::{Context, Result};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::OwnedSemaphorePermit;
 
-use crate::protocol::{Carrier, FlowKind, SetupResult, Target};
+use crate::protocol::{Carrier, FlowRequest, SetupResult, Target};
 use crate::transport::{MorphTcpStream, QuicConnection, Stats};
 use crate::vector::{BoxReader, BoxWriter, TcpTunnel, TcpTunnelGuard, UdpTunnel};
 
@@ -83,7 +83,7 @@ impl TlsConnection {
 pub(crate) async fn open_tcp(registry: &EgressRegistry, target: &Target) -> Result<TcpTunnel> {
     match registry.claim().await? {
         Selected::Quic(q) => {
-            let (send, recv) = open(q, FlowKind::Tcp, target).await?;
+            let (send, recv) = open(q, FlowRequest::Tcp(target)).await?;
             Ok(TcpTunnel::new(
                 Box::pin(recv),
                 Box::pin(send),
@@ -96,7 +96,7 @@ pub(crate) async fn open_tcp(registry: &EgressRegistry, target: &Target) -> Resu
                 .await
                 .context("Egress TLS claim cancelled")?
                 .into_parts();
-            crate::vector::client::write_start(&mut writer, FlowKind::Tcp, target).await?;
+            crate::vector::client::write_start(&mut writer, FlowRequest::Tcp(target)).await?;
             crate::vector::client::read_ready(&mut reader).await?;
             Ok(TcpTunnel::new(
                 reader,
@@ -110,7 +110,6 @@ pub(crate) async fn open_tcp(registry: &EgressRegistry, target: &Target) -> Resu
 
 pub(crate) async fn open_udp(
     registry: &EgressRegistry,
-    target: &Target,
     stats: Arc<Stats>,
     handshake_timeout: Duration,
 ) -> Result<UdpTunnel> {
@@ -119,7 +118,7 @@ pub(crate) async fn open_udp(
             let (mut send, mut recv) = q.connection.open_bi().await?;
             let id = q.flow_id(u64::from(send.id()))?;
             let (route, datagrams) = q.register(id)?;
-            write_request(&mut send, FlowKind::Udp, target).await?;
+            write_request(&mut send, FlowRequest::Udp).await?;
             ready(&mut recv).await?;
             let tunnel = UdpTunnel::quic(route, datagrams, send, recv, stats, false);
             tunnel.activate();
@@ -130,7 +129,7 @@ pub(crate) async fn open_udp(
                 .await
                 .context("Egress TLS claim cancelled")?
                 .into_parts();
-            crate::vector::client::write_start(&mut writer, FlowKind::Udp, target).await?;
+            crate::vector::client::write_start(&mut writer, FlowRequest::Udp).await?;
             crate::vector::client::read_ready(&mut reader).await?;
             Ok(UdpTunnel::stream(
                 reader,
@@ -146,23 +145,18 @@ pub(crate) async fn open_udp(
 
 async fn open(
     q: Arc<QuicConnection>,
-    kind: FlowKind,
-    target: &Target,
+    request: FlowRequest<'_>,
 ) -> Result<(quinn::SendStream, quinn::RecvStream)> {
     let (mut send, mut recv) = q.connection.open_bi().await?;
     q.flow_id(u64::from(send.id()))?;
-    write_request(&mut send, kind, target).await?;
+    write_request(&mut send, request).await?;
     ready(&mut recv).await?;
     Ok((send, recv))
 }
 
-async fn write_request(
-    send: &mut quinn::SendStream,
-    kind: FlowKind,
-    target: &Target,
-) -> Result<()> {
+async fn write_request(send: &mut quinn::SendStream, request: FlowRequest<'_>) -> Result<()> {
     let mut bytes = [0; crate::protocol::TARGET_MAX_ENCODED_LEN + 1];
-    let size = crate::protocol::encode_flow_request_into(kind, target, &mut bytes)?;
+    let size = crate::protocol::encode_flow_request_into(request, &mut bytes)?;
     send.write_all(&bytes[..size]).await?;
     Ok(())
 }

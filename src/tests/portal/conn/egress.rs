@@ -39,7 +39,7 @@ async fn multiple_quic_registrations_and_role_direction_cleanup() {
 async fn egress_source_binding_applies_only_to_targets_and_does_not_fallback() {
     let h = Harness::new("egress", false).await;
     let mut url = h.url("egress", "udp", false);
-    url.query_pairs_mut().append_pair("dial4", "192.0.2.254");
+    url.query_pairs_mut().append_pair("dial", "192.0.2.254");
     let egress = crate::Egress::new(url, Logger).unwrap();
     let task = tokio::spawn(egress.run());
     tokio::time::timeout(Duration::from_secs(2), async {
@@ -50,7 +50,6 @@ async fn egress_source_binding_applies_only_to_targets_and_does_not_fallback() {
     .await
     .unwrap();
     let (tcp, tcp_task) = tcp_echo().await;
-    let (udp, udp_task) = udp_echo().await;
     for net in ["tcp", "udp"] {
         let client = h.client(net, false);
         assert_eq!(
@@ -58,7 +57,7 @@ async fn egress_source_binding_applies_only_to_targets_and_does_not_fallback() {
             Some(SetupResult::DialFailed)
         );
         assert_eq!(
-            crate::vector::udp_flow::open_udp(client.clone(), &udp)
+            crate::vector::udp_flow::open_udp(client.clone())
                 .await
                 .err()
                 .unwrap()
@@ -74,7 +73,6 @@ async fn egress_source_binding_applies_only_to_targets_and_does_not_fallback() {
     let _ = task.await;
     h.close().await;
     tcp_task.abort();
-    udp_task.abort();
 }
 
 async fn tls_register(

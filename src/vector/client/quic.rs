@@ -9,7 +9,7 @@ use anyhow::{Context, Result, anyhow};
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::protocol::{
-    AuthTransport, FlowKind, SetupResult, Target, encode_auth_frame, encode_flow_request_into,
+    AuthTransport, FlowRequest, SetupResult, encode_auth_frame, encode_flow_request_into,
 };
 use crate::transport::QuicConnection;
 use crate::vector::tls::{ClientTls, EXPORTER_LABEL, require_quic_nw3};
@@ -29,14 +29,13 @@ impl Drop for ConnectionAttempt {
 impl PortalClient {
     pub(crate) async fn open_quic_flow(
         &self,
-        kind: FlowKind,
-        target: &Target,
+        request: FlowRequest<'_>,
     ) -> std::result::Result<QuicFlow, OpenFlowError> {
         let deadline = Instant::now() + self.flow_setup_timeout;
         tokio::select! {
             biased;
             _ = self.shutdown.cancelled() => Err(OpenFlowError::Cancelled),
-            result = timeout_at(deadline, self.open_quic_flow_inner(kind, target)) => {
+            result = timeout_at(deadline, self.open_quic_flow_inner(request)) => {
                 result.map_err(|error| OpenFlowError::Transport(error.into()))?
             },
         }
@@ -44,8 +43,7 @@ impl PortalClient {
 
     async fn open_quic_flow_inner(
         &self,
-        kind: FlowKind,
-        target: &Target,
+        request: FlowRequest<'_>,
     ) -> std::result::Result<QuicFlow, OpenFlowError> {
         let mut state = self.quic.lock().await;
         if let Some(q) = state
@@ -58,7 +56,7 @@ impl PortalClient {
             .map(|(_, q)| q.clone())
         {
             drop(state);
-            let (flow, result) = self.start_quic_flow(&q, kind, target, None).await?;
+            let (flow, result) = self.start_quic_flow(&q, request, None).await?;
             return ready_quic_flow(flow, result);
         }
         let (endpoint, connection) = connect_quic(&self.config, &self.tls)
@@ -71,7 +69,7 @@ impl PortalClient {
         let auth = encode_auth_frame(self.credentials.vector_key, AuthTransport::Quic, &exporter);
         let q = QuicConnection::new(connection, false, self.udp_queue_bytes);
         let mut attempt = ConnectionAttempt(Some(q.clone()));
-        let (flow, result) = self.start_quic_flow(&q, kind, target, Some(auth)).await?;
+        let (flow, result) = self.start_quic_flow(&q, request, Some(auth)).await?;
         let limits =
             crate::transport::transport_flow_control().map_err(OpenFlowError::Transport)?;
         q.connection
@@ -92,8 +90,7 @@ impl PortalClient {
     async fn start_quic_flow(
         &self,
         q: &Arc<QuicConnection>,
-        kind: FlowKind,
-        target: &Target,
+        request: FlowRequest<'_>,
         auth: Option<[u8; 16]>,
     ) -> std::result::Result<(QuicFlow, SetupResult), OpenFlowError> {
         let (mut send, mut recv) = timeout(self.config.handshake_timeout, q.connection.open_bi())
@@ -103,7 +100,7 @@ impl PortalClient {
         let id = q
             .flow_id(u64::from(send.id()))
             .map_err(OpenFlowError::Protocol)?;
-        let udp = if kind == FlowKind::Udp {
+        let udp = if matches!(request, FlowRequest::Udp) {
             Some(q.register(id).map_err(OpenFlowError::Transport)?)
         } else {
             None
@@ -115,7 +112,7 @@ impl PortalClient {
         } else {
             0
         };
-        let size = encode_flow_request_into(kind, target, &mut bytes[prefix..])
+        let size = encode_flow_request_into(request, &mut bytes[prefix..])
             .map_err(OpenFlowError::Protocol)?;
         send.write_all(&bytes[..prefix + size])
             .await

@@ -133,15 +133,23 @@ pub fn encode_target_into(target: &Target, output: &mut [u8]) -> Result<usize> {
     Ok(encoded_len)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum FlowRequest<'a> {
+    Tcp(&'a Target),
+    Udp,
+}
+
 pub(crate) fn encode_flow_request_into(
-    kind: FlowKind,
-    target: &Target,
+    request: FlowRequest<'_>,
     output: &mut [u8],
 ) -> Result<usize> {
     let Some((start, address)) = output.split_first_mut() else {
         bail!("protocol::request::encode_flow_request_into: output too short");
     };
-    let length = encode_target_into(target, address)?;
+    let (kind, length) = match request {
+        FlowRequest::Tcp(target) => (FlowKind::Tcp, encode_target_into(target, address)?),
+        FlowRequest::Udp => (FlowKind::Udp, 0),
+    };
     *start = kind as u8;
     Ok(length + 1)
 }

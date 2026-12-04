@@ -12,7 +12,7 @@ use tokio::time::timeout;
 
 use crate::common::Logger;
 use crate::protocol::{
-    ConnectionRole, FlowResult, read_auth_frame, read_request, write_flow_result,
+    ConnectionRole, FlowKind, FlowResult, read_auth_frame, read_request, write_flow_result,
 };
 use crate::vector::tls::EXPORTER_LABEL;
 
@@ -78,18 +78,16 @@ async fn read_first_request(
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(
-        read_request(&mut recv).await.unwrap(),
-        Target::domain("example.com", 53).unwrap()
-    );
+    if kind == FlowKind::Tcp {
+        read_request(&mut recv).await.unwrap();
+    }
     (send, recv, kind)
 }
 
 #[tokio::test]
 async fn close_deadline_bounds_a_suspended_first_flow() {
     let (endpoint, client) = quic_fixture();
-    let target = Target::domain("example.com", 53).unwrap();
-    let pending = client.open_quic_flow(FlowKind::Udp, &target);
+    let pending = client.open_quic_flow(FlowRequest::Udp);
     tokio::pin!(pending);
     let connection = timeout(std::time::Duration::from_secs(2), async {
         tokio::select! {
@@ -123,11 +121,7 @@ async fn close_deadline_bounds_a_suspended_first_flow() {
 async fn cancelling_the_first_udp_setup_closes_the_temporary_connection() {
     let (endpoint, client) = quic_fixture();
     let opening = client.clone();
-    let task = tokio::spawn(async move {
-        opening
-            .open_quic_flow(FlowKind::Udp, &Target::domain("example.com", 53).unwrap())
-            .await
-    });
+    let task = tokio::spawn(async move { opening.open_quic_flow(FlowRequest::Udp).await });
     let connection = timeout(std::time::Duration::from_secs(2), async {
         endpoint.accept().await.unwrap().await.unwrap()
     })
@@ -174,7 +168,6 @@ async fn cancelling_a_reused_udp_setup_releases_its_route_and_preserves_the_conn
                 crate::protocol::read_flow_start(&mut recv).await.unwrap(),
                 Some(FlowKind::Udp)
             );
-            read_request(&mut recv).await.unwrap();
             seen.send(()).unwrap();
             let _ = recv.read_to_end(0).await;
             drop((send, recv));
@@ -183,7 +176,6 @@ async fn cancelling_a_reused_udp_setup_releases_its_route_and_preserves_the_conn
                 crate::protocol::read_flow_start(&mut recv).await.unwrap(),
                 Some(FlowKind::Udp)
             );
-            read_request(&mut recv).await.unwrap();
             write_flow_result(&mut send, FlowResult::Ready)
                 .await
                 .unwrap();
@@ -191,10 +183,15 @@ async fn cancelling_a_reused_udp_setup_releases_its_route_and_preserves_the_conn
             connection.closed().await;
         });
         let target = Target::domain("example.com", 53).unwrap();
-        drop(client.open_quic_flow(FlowKind::Tcp, &target).await.unwrap());
+        drop(
+            client
+                .open_quic_flow(FlowRequest::Tcp(&target))
+                .await
+                .unwrap(),
+        );
         let cached = client.quic.lock().await.as_ref().unwrap().1.clone();
         {
-            let pending = client.open_quic_flow(FlowKind::Udp, &target);
+            let pending = client.open_quic_flow(FlowRequest::Udp);
             tokio::pin!(pending);
             tokio::select! {
                 _ = &mut pending => panic!("setup completed without READY"),
@@ -206,7 +203,7 @@ async fn cancelling_a_reused_udp_setup_releases_its_route_and_preserves_the_conn
                 .register(2)
                 .expect("cancelled setup retained its UDP route"),
         );
-        drop(client.open_quic_flow(FlowKind::Udp, &target).await.unwrap());
+        drop(client.open_quic_flow(FlowRequest::Udp).await.unwrap());
         assert!(Arc::ptr_eq(
             &client.quic.lock().await.as_ref().unwrap().1,
             &cached
@@ -241,11 +238,7 @@ async fn shutdown_cancels_an_in_progress_quic_handshake_and_releases_the_cache_l
     )
     .unwrap();
     let opening = client.clone();
-    let task = tokio::spawn(async move {
-        opening
-            .open_quic_flow(FlowKind::Udp, &Target::domain("example.com", 53).unwrap())
-            .await
-    });
+    let task = tokio::spawn(async move { opening.open_quic_flow(FlowRequest::Udp).await });
     let mut packet = [0; 2048];
     timeout(std::time::Duration::from_secs(2), silent.recv(&mut packet))
         .await

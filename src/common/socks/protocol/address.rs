@@ -5,7 +5,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::{ADDRESS_DOMAIN, ADDRESS_IPV4, ADDRESS_IPV6, SocksAddress};
@@ -74,58 +74,5 @@ where
             ))
         }
         _ => bail!("common::socks::read_address: address type is unsupported"),
-    }
-}
-
-pub(super) fn decode_address(packet: &[u8], address_type: u8) -> Result<(SocksAddress, usize)> {
-    match address_type {
-        ADDRESS_IPV4 => {
-            if packet.len() < 7 {
-                bail!("common::socks::decode_address: truncated IPv4 address");
-            }
-            Ok((
-                SocksAddress::Ip(SocketAddr::new(
-                    IpAddr::from([packet[1], packet[2], packet[3], packet[4]]),
-                    u16::from_be_bytes([packet[5], packet[6]]),
-                )),
-                7,
-            ))
-        }
-        ADDRESS_IPV6 => {
-            if packet.len() < 19 {
-                bail!("common::socks::decode_address: truncated IPv6 address");
-            }
-            let mut ip = [0u8; 16];
-            ip.copy_from_slice(&packet[1..17]);
-            Ok((
-                SocksAddress::Ip(SocketAddr::new(
-                    IpAddr::from(ip),
-                    u16::from_be_bytes([packet[17], packet[18]]),
-                )),
-                19,
-            ))
-        }
-        ADDRESS_DOMAIN => {
-            let length = *packet
-                .get(1)
-                .ok_or_else(|| anyhow!("common::socks::decode_address: truncated domain"))?
-                as usize;
-            if length == 0 || packet.len() < 2 + length + 2 {
-                bail!("common::socks::decode_address: invalid domain length");
-            }
-            let host = &packet[2..2 + length];
-            if !host.is_ascii() {
-                bail!("common::socks::decode_address: domain is not ASCII");
-            }
-            let port_offset = 2 + length;
-            Ok((
-                SocksAddress::Domain(
-                    String::from_utf8(host.to_vec()).expect("ASCII is UTF-8"),
-                    u16::from_be_bytes([packet[port_offset], packet[port_offset + 1]]),
-                ),
-                port_offset + 2,
-            ))
-        }
-        _ => bail!("common::socks::decode_address: address type is unsupported"),
     }
 }

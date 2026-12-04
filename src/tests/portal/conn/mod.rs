@@ -37,7 +37,9 @@ fn tag(q: &quinn::Connection, egress: bool) -> [u8; 16] {
 
 async fn request(send: &mut quinn::SendStream, kind: u8, target: &Target) {
     let mut bytes = vec![kind];
-    bytes.extend(encode_target(target).unwrap());
+    if kind & 1 == 0 {
+        bytes.extend(encode_target(target).unwrap());
+    }
     send.write_all(&bytes).await.unwrap();
 }
 

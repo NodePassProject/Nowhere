@@ -34,11 +34,12 @@ async fn direct_ip_targets_apply_source_policy_and_reject_source_family_conflict
             .await
             .unwrap();
         let target = Target::ip(relay.local_addr().unwrap()).unwrap();
-        let socket = dialer
-            .dial_udp_target(&target, Duration::from_secs(2))
-            .await
-            .unwrap();
-        socket.send(b"direct", &mut Vec::new()).await.unwrap();
+        let socket = dialer.open_udp(Duration::from_secs(2)).await.unwrap();
+        assert!(
+            socket
+                .send(&addressed_datagram(&target, b"direct"), &mut Vec::new())
+                .await
+        );
         let mut bytes = [0; 16];
         let (_, peer) = relay.recv_from(&mut bytes).await.unwrap();
         assert_eq!(peer.ip(), address.ip());
@@ -54,11 +55,14 @@ async fn direct_ip_targets_apply_source_policy_and_reject_source_family_conflict
                 .await
                 .is_err()
         );
+        let socket = source_bound.open_udp(Duration::from_secs(2)).await.unwrap();
         assert!(
-            source_bound
-                .dial_udp_target(&target, Duration::from_secs(2))
+            !socket
+                .send(
+                    &addressed_datagram(&target, b"invalid family"),
+                    &mut Vec::new()
+                )
                 .await
-                .is_err()
         );
     }
 }
@@ -91,8 +95,8 @@ async fn socks_control_and_udp_relay_select_sources_independently() {
         let mut packet = [0; 128];
         let (size, peer) = relay.recv_from(&mut packet).await.unwrap();
         assert_eq!(peer.ip(), "::1".parse::<std::net::IpAddr>().unwrap());
-        let (header, _) = parse_udp_header(&packet[..size]).unwrap();
-        assert_eq!(&packet[header..size], b"cross-family");
+        let (_, payload) = decode_udp_packet(&packet[..size]).unwrap();
+        assert_eq!(payload, b"cross-family");
         relay.send_to(&packet[..size], peer).await.unwrap();
         let mut eof = [0];
         assert_eq!(control.read(&mut eof).await.unwrap(), 0);
@@ -104,16 +108,13 @@ async fn socks_control_and_udp_relay_select_sources_independently() {
     let config = parse(&format!("portal://secret@localhost:2000?out={proxy}")).unwrap();
     let dialer = OutboundDialer::new(policy, config);
     tokio::time::timeout(Duration::from_secs(3), async {
-        let socket = dialer
-            .dial_udp_target(
-                &Target::domain("remote.test", 53).unwrap(),
-                Duration::from_secs(2),
-            )
-            .await
-            .unwrap();
-        socket.send(b"cross-family", &mut Vec::new()).await.unwrap();
-        let payload = socket.recv().await.unwrap();
-        assert_eq!(payload, b"cross-family");
+        let socket = dialer.open_udp(Duration::from_secs(2)).await.unwrap();
+        let datagram =
+            addressed_datagram(&Target::domain("remote.test", 53).unwrap(), b"cross-family");
+        assert!(socket.send(&datagram, &mut Vec::new()).await);
+        let mut payload = Vec::new();
+        socket.recv_into(&mut payload).await.unwrap();
+        assert_eq!(payload, datagram);
         drop(socket);
         server.await.unwrap();
     })
@@ -215,11 +216,12 @@ async fn omitted_source_family_remains_automatic_for_tcp_and_udp() {
                 .await
                 .unwrap();
             let target = Target::ip(receiver.local_addr().unwrap()).unwrap();
-            let socket = dialer
-                .dial_udp_target(&target, Duration::from_secs(2))
-                .await
-                .unwrap();
-            socket.send(b"automatic", &mut Vec::new()).await.unwrap();
+            let socket = dialer.open_udp(Duration::from_secs(2)).await.unwrap();
+            assert!(
+                socket
+                    .send(&addressed_datagram(&target, b"automatic"), &mut Vec::new())
+                    .await
+            );
             let mut bytes = [0; 16];
             let (size, peer) = receiver.recv_from(&mut bytes).await.unwrap();
             assert_eq!(&bytes[..size], b"automatic");

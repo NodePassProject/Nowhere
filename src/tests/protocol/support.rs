@@ -37,6 +37,12 @@ pub(crate) fn encode_udp_data_fragments(
     )
 }
 
+pub(crate) fn addressed_datagram(target: &Target, payload: &[u8]) -> Vec<u8> {
+    let mut bytes = encode_target(target).unwrap();
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
 pub(crate) fn encode_target(target: &Target) -> Result<Vec<u8>> {
     let mut output = vec![0; target.encoded_len()?];
     let written = super::request::encode_target_into(target, &mut output)?;

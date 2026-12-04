@@ -65,7 +65,7 @@ pub(super) async fn proxy_family(host: &str) -> (std::net::SocketAddr, JoinHandl
                             tokio::select! {_=control.read(&mut byte)=>break,packet=socket.recv_from(&mut buffer)=>{
                                 let (size,peer)=packet.unwrap();
                                 if Some(peer)==target {let source=SocksAddress::Ip(peer);encode_udp_packet_into(&mut frame,&source,&buffer[..size]).unwrap();socket.send_to(&frame,client.unwrap()).await.unwrap();}
-                                else {let (address,fragment,payload)=decode_udp_packet(&buffer[..size]).unwrap();assert_eq!(fragment,0);let dest=tokio::net::lookup_host(address.to_string()).await.unwrap().next().unwrap();client=Some(peer);target=Some(dest);socket.send_to(payload,dest).await.unwrap();}
+                                else {let (address,payload)=decode_udp_packet(&buffer[..size]).unwrap();let dest=tokio::net::lookup_host(address.to_string()).await.unwrap().next().unwrap();client=Some(peer);target=Some(dest);socket.send_to(payload,dest).await.unwrap();}
                             }}
                         }
                     }

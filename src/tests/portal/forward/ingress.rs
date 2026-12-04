@@ -3,7 +3,8 @@
 
 //! SOCKS ingress forwarding and association cleanup across carriers.
 
-use crate::common::{SocksAddress, decode_udp_packet, encode_udp_packet_into};
+use crate::common::SocksAddress;
+use crate::common::{decode_udp_packet, encode_udp_packet_into};
 
 use super::*;
 
@@ -107,11 +108,42 @@ async fn socks_ingress_tcp_half_close_and_udp_reuse_across_carriers_and_morph() 
                         .unwrap()
                         .unwrap();
                 assert_eq!(source, relay);
-                let (decoded, fragment, received) = decode_udp_packet(&reply[..n]).unwrap();
+                let (decoded, received) = decode_udp_packet(&reply[..n]).unwrap();
                 assert_eq!(decoded, target);
-                assert_eq!(fragment, 0);
                 assert_eq!(received, payload);
             }
+            let first = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let second = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let mut shared_source = None;
+            for target in [&first, &second] {
+                let destination = SocksAddress::Ip(target.local_addr().unwrap());
+                encode_udp_packet_into(&mut packet, &destination, b"shared").unwrap();
+                socket.send_to(&packet, relay).await.unwrap();
+                let (size, source) =
+                    tokio::time::timeout(Duration::from_secs(3), target.recv_from(&mut reply))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                assert_eq!(&reply[..size], b"shared");
+                assert_eq!(*shared_source.get_or_insert(source), source);
+            }
+            let stats = &h.inner.forward.stats;
+            assert_eq!(
+                stats.udp_active.load(std::sync::atomic::Ordering::Relaxed),
+                1
+            );
+            second
+                .send_to(b"alternate source", shared_source.unwrap())
+                .await
+                .unwrap();
+            let (size, _) =
+                tokio::time::timeout(Duration::from_secs(3), socket.recv_from(&mut reply))
+                    .await
+                    .unwrap()
+                    .unwrap();
+            let (source, payload) = decode_udp_packet(&reply[..size]).unwrap();
+            assert_eq!(source, SocksAddress::Ip(second.local_addr().unwrap()));
+            assert_eq!(payload, b"alternate source");
             drop(control);
             tokio::time::timeout(Duration::from_secs(3), async {
                 while h

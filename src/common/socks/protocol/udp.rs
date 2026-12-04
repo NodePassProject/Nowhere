@@ -3,68 +3,17 @@
 
 //! SOCKS5 UDP packet headers and payload framing.
 
-use anyhow::{Result, anyhow, bail};
-
+use crate::protocol::{UDP_PACKET_MAX, decode_target};
 use crate::transport::reserve_bounded;
 
-use super::{
-    ADDRESS_DOMAIN, ADDRESS_IPV4, ADDRESS_IPV6, SocksAddress, decode_address, encode_address,
-};
-
-pub(crate) fn udp_header(target: &SocksAddress) -> Result<Vec<u8>> {
-    let mut header = Vec::with_capacity(25);
-    header.extend_from_slice(&[0, 0, 0]);
-    encode_address(&mut header, target)?;
-    Ok(header)
+pub(crate) fn unwrap_socks_datagram(packet: &[u8]) -> Option<&[u8]> {
+    let body = packet.strip_prefix(&[0, 0, 0])?;
+    (body.len() <= UDP_PACKET_MAX && decode_target(body).is_ok()).then_some(body)
 }
 
-pub(crate) fn parse_udp_header(packet: &[u8]) -> Result<(usize, u8)> {
-    if packet.len() < 4 || packet[0] != 0 || packet[1] != 0 {
-        bail!("common::socks::parse_udp_header: invalid UDP relay header");
-    }
-    let address_len = match packet[3] {
-        ADDRESS_IPV4 => 1 + 4 + 2,
-        ADDRESS_IPV6 => 1 + 16 + 2,
-        ADDRESS_DOMAIN => {
-            let len = *packet
-                .get(4)
-                .ok_or_else(|| anyhow!("common::socks::parse_udp_header: truncated domain"))?
-                as usize;
-            1 + 1 + len + 2
-        }
-        _ => bail!("common::socks::parse_udp_header: unsupported address type"),
-    };
-    let header_len = 3 + address_len;
-    if packet.len() < header_len {
-        bail!("common::socks::parse_udp_header: truncated UDP relay header");
-    }
-    Ok((header_len, packet[2]))
-}
-
-pub(crate) fn decode_udp_packet(packet: &[u8]) -> Result<(SocksAddress, u8, &[u8])> {
-    if packet.len() < 4 || packet[0] != 0 || packet[1] != 0 {
-        bail!("common::socks::decode_udp_packet: invalid reserved field");
-    }
-    let (address, consumed) = decode_address(&packet[3..], packet[3])?;
-    let payload_offset = 3usize
-        .checked_add(consumed)
-        .ok_or_else(|| anyhow!("common::socks::decode_udp_packet: length overflow"))?;
-    Ok((address, packet[2], &packet[payload_offset..]))
-}
-
-pub(crate) fn encode_udp_packet_into(
-    packet: &mut Vec<u8>,
-    address: &SocksAddress,
-    payload: &[u8],
-) -> Result<()> {
+pub(crate) fn wrap_socks_datagram(packet: &mut Vec<u8>, datagram: &[u8]) {
     packet.clear();
+    reserve_bounded(packet, 3 + datagram.len(), 3 + UDP_PACKET_MAX);
     packet.extend_from_slice(&[0, 0, 0]);
-    encode_address(packet, address)?;
-    reserve_bounded(
-        packet,
-        packet.len() + payload.len(),
-        packet.len() + u16::MAX as usize,
-    );
-    packet.extend_from_slice(payload);
-    Ok(())
+    packet.extend_from_slice(datagram);
 }

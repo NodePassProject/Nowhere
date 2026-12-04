@@ -46,14 +46,6 @@ fn udp_pool_is_lazy_bounded_and_reuses_full_size_buffers() {
     assert_eq!(BufferPool::acquire(&pool).as_ptr(), pointer);
 }
 
-impl BufferLease {
-    pub(crate) fn isolated_udp() -> (Self, impl Fn() -> usize) {
-        let pool = Arc::new(BufferPool::new(UDP_BUFFER_SIZE, UDP_CACHE_LIMIT));
-        let buffer = BufferPool::acquire(&pool);
-        (buffer, move || pool.cached.lock().unwrap().len())
-    }
-}
-
 #[test]
 fn udp_leases_share_one_process_pool_with_a_fixed_cache_limit() {
     let first = get_udp_buffer();

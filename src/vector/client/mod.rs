@@ -15,7 +15,7 @@ use tokio::time::{Instant, timeout_at};
 use tokio_util::sync::CancellationToken;
 
 use crate::protocol::{
-    AuthTransport, Credentials, FlowKind, SetupResult, Target, encode_auth_frame,
+    AuthTransport, Credentials, FlowRequest, SetupResult, Target, encode_auth_frame,
     encode_flow_request_into,
 };
 use crate::transport::{QuicConnection, Stats};
@@ -76,9 +76,9 @@ impl PortalClient {
         target: &Target,
     ) -> std::result::Result<TcpTunnel, OpenFlowError> {
         let (reader, writer, mut guard) = if self.config.net == CarrierMode::Tcp {
-            self.open_tls_flow(FlowKind::Tcp, target).await?
+            self.open_tls_flow(FlowRequest::Tcp(target)).await?
         } else {
-            let flow = self.open_quic_flow(FlowKind::Tcp, target).await?;
+            let flow = self.open_quic_flow(FlowRequest::Tcp(target)).await?;
             (
                 Box::pin(flow.recv) as BoxReader,
                 Box::pin(flow.send) as BoxWriter,
@@ -99,8 +99,7 @@ impl PortalClient {
 
     pub(super) async fn open_tls_flow(
         &self,
-        kind: FlowKind,
-        target: &Target,
+        request: FlowRequest<'_>,
     ) -> std::result::Result<(BoxReader, BoxWriter, TcpTunnelGuard), OpenFlowError> {
         let deadline = Instant::now() + self.flow_setup_timeout;
         tokio::select! {
@@ -109,7 +108,7 @@ impl PortalClient {
             result = timeout_at(deadline, async {
                 let (mut reader, mut writer, guard) = self.open_tls_stream()
                     .await.map_err(OpenFlowError::Transport)?;
-                write_start(&mut writer, kind, target).await.map_err(OpenFlowError::Protocol)?;
+                write_start(&mut writer, request).await.map_err(OpenFlowError::Protocol)?;
                 read_ready(&mut reader).await?;
                 Ok((reader, writer, guard))
             }) => result.map_err(|error| OpenFlowError::Transport(error.into()))?,
@@ -158,13 +157,9 @@ impl PortalClient {
     }
 }
 
-pub(crate) async fn write_start(
-    writer: &mut BoxWriter,
-    kind: FlowKind,
-    target: &Target,
-) -> Result<()> {
+pub(crate) async fn write_start(writer: &mut BoxWriter, flow: FlowRequest<'_>) -> Result<()> {
     let mut request = [0; crate::protocol::TARGET_MAX_ENCODED_LEN + 1];
-    let length = encode_flow_request_into(kind, target, &mut request)?;
+    let length = encode_flow_request_into(flow, &mut request)?;
     writer.write_all(&request[..length]).await?;
     writer.flush().await?;
     Ok(())

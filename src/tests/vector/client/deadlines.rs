@@ -69,7 +69,9 @@ async fn tls_tcp_and_udp_share_handshake_and_ready_budget() {
                 crate::protocol::read_flow_start(&mut stream).await.unwrap(),
                 Some(kind)
             );
-            read_request(&mut stream).await.unwrap();
+            if kind == FlowKind::Tcp {
+                read_request(&mut stream).await.unwrap();
+            }
             let mut byte = [0];
             assert!(!matches!(stream.read(&mut byte).await, Ok(n) if n > 0));
         });
@@ -79,7 +81,7 @@ async fn tls_tcp_and_udp_share_handshake_and_ready_budget() {
             if kind == FlowKind::Tcp {
                 client.open_tcp(&target).await.err().unwrap()
             } else {
-                crate::vector::udp_flow::open_udp(client.clone(), &target)
+                crate::vector::udp_flow::open_udp(client.clone())
                     .await
                     .err()
                     .unwrap()
@@ -101,12 +103,16 @@ async fn tls_tcp_and_udp_share_handshake_and_ready_budget() {
 #[tokio::test]
 async fn first_quic_timeout_releases_connection_cache_lock_and_udp_route() {
     for kind in [FlowKind::Tcp, FlowKind::Udp] {
+        let target = Target::domain("example.com", 53).unwrap();
         let (endpoint, mut client) = quic_fixture();
         Arc::get_mut(&mut client).unwrap().flow_setup_timeout = Duration::from_millis(600);
         let opening = client.clone();
         let task = tokio::spawn(async move {
             opening
-                .open_quic_flow(kind, &Target::domain("example.com", 53).unwrap())
+                .open_quic_flow(match kind {
+                    FlowKind::Tcp => FlowRequest::Tcp(&target),
+                    FlowKind::Udp => FlowRequest::Udp,
+                })
                 .await
         });
         let connection = endpoint.accept().await.unwrap().await.unwrap();
@@ -143,10 +149,12 @@ async fn quic_lock_wait_and_reused_ready_share_one_budget_without_closing_active
             .await
             .unwrap();
         let (blocked_send, mut blocked_recv) = connection.accept_bi().await.unwrap();
-        crate::protocol::read_flow_start(&mut blocked_recv)
-            .await
-            .unwrap();
-        read_request(&mut blocked_recv).await.unwrap();
+        assert_eq!(
+            crate::protocol::read_flow_start(&mut blocked_recv)
+                .await
+                .unwrap(),
+            Some(FlowKind::Udp)
+        );
         ready.send(()).unwrap();
         let _ = blocked_recv.read_to_end(0).await;
         drop((blocked_send, blocked_recv));
@@ -158,16 +166,18 @@ async fn quic_lock_wait_and_reused_ready_share_one_budget_without_closing_active
                 .unwrap(),
             Some(FlowKind::Udp)
         );
-        read_request(&mut recv_next).await.unwrap();
         connection.closed().await;
         drop(recv);
     });
     let target = Target::domain("example.com", 53).unwrap();
-    let mut active = client.open_quic_flow(FlowKind::Tcp, &target).await.unwrap();
+    let mut active = client
+        .open_quic_flow(FlowRequest::Tcp(&target))
+        .await
+        .unwrap();
     let state = client.quic.lock().await;
     let cached = state.as_ref().unwrap().1.clone();
     let opening = client.clone();
-    let task = tokio::spawn(async move { opening.open_quic_flow(FlowKind::Udp, &target).await });
+    let task = tokio::spawn(async move { opening.open_quic_flow(FlowRequest::Udp).await });
     tokio::time::sleep(Duration::from_millis(300)).await;
     drop(state);
     pending.await.unwrap();
@@ -192,11 +202,7 @@ async fn quic_lock_wait_and_reused_ready_share_one_budget_without_closing_active
     active.recv.read_exact(&mut byte).await.unwrap();
     assert_eq!(byte, [42]);
     let opening = client.clone();
-    let next = tokio::spawn(async move {
-        opening
-            .open_quic_flow(FlowKind::Udp, &Target::domain("example.com", 53).unwrap())
-            .await
-    });
+    let next = tokio::spawn(async move { opening.open_quic_flow(FlowRequest::Udp).await });
     assert_elapsed(
         timeout(Duration::from_secs(1), next)
             .await
@@ -243,8 +249,7 @@ async fn quic_setup_bounds_blocked_stream_credit_and_request_writes() {
                 Arc::get_mut(&mut client).unwrap().flow_setup_timeout = Duration::from_millis(400);
                 None
             };
-            let target = Target::domain("example.com", 53).unwrap();
-            let opening = client.open_quic_flow(FlowKind::Udp, &target);
+            let opening = client.open_quic_flow(FlowRequest::Udp);
             tokio::pin!(opening);
             let connection = match prepared {
                 Some(connection) => connection,

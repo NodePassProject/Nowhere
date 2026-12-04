@@ -10,14 +10,14 @@ use anyhow::{Context, Result, anyhow, bail};
 use tokio::net::{TcpStream, lookup_host};
 
 use crate::common::network::{connect_tcp_addr, connect_udp_addr, filter_addrs_for_family};
-use crate::common::{AddressFamily, DialPolicy, dial_tcp_with_policy, dial_udp_with_policy};
+use crate::common::{AddressFamily, DialPolicy, dial_tcp_with_policy};
 use crate::protocol::Target;
 
 use super::config::{SocksConfig, format_host_port};
 use super::protocol::{
-    COMMAND_CONNECT, COMMAND_UDP_ASSOCIATE, SocksAddress, negotiate, send_command, udp_header,
+    COMMAND_CONNECT, COMMAND_UDP_ASSOCIATE, SocksAddress, negotiate, send_command,
 };
-use super::udp::{OutboundUdpSocket, SocksUdpAssociation};
+use super::udp::{DirectUdpSocket, OutboundUdpSocket, SocksUdpAssociation};
 
 #[derive(Clone, Debug)]
 pub(crate) struct OutboundDialer {
@@ -60,31 +60,15 @@ impl OutboundDialer {
             .context("common::socks::OutboundDialer::dial_tcp: dial timeout")?
     }
 
-    pub(crate) async fn dial_udp_target(
-        &self,
-        target: &Target,
-        timeout: Duration,
-    ) -> Result<OutboundUdpSocket> {
-        let Some(config) = &self.socks else {
-            return match target {
-                Target::Ip(address) => tokio::time::timeout(
-                    timeout,
-                    connect_udp_addr(self.dial_policy.local_ip(address.ip())?, *address),
-                )
+    pub(crate) async fn open_udp(&self, timeout: Duration) -> Result<OutboundUdpSocket> {
+        match &self.socks {
+            None => {
+                DirectUdpSocket::bind(&self.dial_policy, timeout).map(OutboundUdpSocket::Direct)
+            }
+            Some(config) => tokio::time::timeout(timeout, self.dial_socks_udp(config))
                 .await
-                .context("common::socks::OutboundDialer::dial_udp: dial timeout")?
-                .map(OutboundUdpSocket::Direct),
-                Target::Domain { .. } => {
-                    dial_udp_with_policy(&self.dial_policy, &target.to_string(), timeout)
-                        .await
-                        .map(OutboundUdpSocket::Direct)
-                }
-            };
-        };
-        let target = SocksAddress::from_target(target);
-        tokio::time::timeout(timeout, self.dial_socks_udp(config, target))
-            .await
-            .context("common::socks::OutboundDialer::dial_udp: dial timeout")?
+                .context("SOCKS UDP setup timeout")?,
+        }
     }
 
     async fn dial_socks_tcp(
@@ -119,18 +103,11 @@ impl OutboundDialer {
         }))
     }
 
-    async fn dial_socks_udp(
-        &self,
-        config: &SocksConfig,
-        target: SocksAddress,
-    ) -> Result<OutboundUdpSocket> {
+    async fn dial_socks_udp(&self, config: &SocksConfig) -> Result<OutboundUdpSocket> {
         let addrs = resolve_proxy(config, &self.dial_policy).await?;
         let mut last_err = None;
         for addr in addrs {
-            match self
-                .open_socks_udp_candidate(config, target.clone(), addr)
-                .await
-            {
+            match self.open_socks_udp_candidate(config, addr).await {
                 Ok(association) => return Ok(OutboundUdpSocket::Socks(association)),
                 Err(err) => last_err = Some(err),
             }
@@ -143,7 +120,6 @@ impl OutboundDialer {
     async fn open_socks_udp_candidate(
         &self,
         config: &SocksConfig,
-        target: SocksAddress,
         proxy_addr: SocketAddr,
     ) -> Result<SocksUdpAssociation> {
         let mut control =
@@ -159,12 +135,7 @@ impl OutboundDialer {
         let relay_addr = resolve_relay(&relay, &self.dial_policy).await?;
         let socket =
             connect_udp_addr(self.dial_policy.local_ip(relay_addr.ip())?, relay_addr).await?;
-        let target_header = udp_header(&target)?;
-        Ok(SocksUdpAssociation {
-            control,
-            socket,
-            target_header,
-        })
+        Ok(SocksUdpAssociation { control, socket })
     }
 }
 

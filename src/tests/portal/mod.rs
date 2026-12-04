@@ -241,19 +241,20 @@ async fn exchange(client: &Arc<PortalClient>, tcp: &Target, udp: &Target) {
         .unwrap();
     assert_eq!(received, payload);
     drop(tunnel);
-    let mut tunnel = crate::vector::udp_flow::open_udp(client.clone(), udp)
+    let mut tunnel = crate::vector::udp_flow::open_udp(client.clone())
         .await
         .unwrap();
     let mut buffer = Vec::new();
     for size in udp_sizes() {
         let payload = vec![size as u8; size];
-        assert!(tunnel.send(&payload).await.unwrap());
+        let body = crate::protocol::test_support::addressed_datagram(udp, &payload);
+        assert!(tunnel.send(&body).await.unwrap());
         let packet = tokio::time::timeout(Duration::from_secs(3), tunnel.recv_into(&mut buffer))
             .await
             .unwrap()
             .unwrap()
             .unwrap();
-        assert_eq!(packet.payload(&buffer), payload);
+        assert_eq!(packet.payload(&buffer), body);
     }
     tunnel.close().await;
     drop(tunnel);

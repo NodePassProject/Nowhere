@@ -3,7 +3,23 @@
 
 //! SOCKS5 UDP association routing and relay.
 
-use super::*;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+
+use anyhow::{Result, anyhow};
+use tokio::io::AsyncReadExt;
+use tokio::net::{TcpStream, UdpSocket};
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+use crate::common::{
+    BudgetedDatagram, REPLY_CONNECTION_NOT_ALLOWED, REPLY_SUCCEEDED, SocksAddress,
+    reserve_udp_budget, udp_idle_timeout, udp_packet_error, unwrap_socks_datagram,
+    wrap_socks_datagram, write_reply,
+};
+use crate::transport::get_udp_buffer;
+use crate::vector::VectorInner;
+use crate::vector::udp_flow::{UdpTunnel, open_udp};
 
 pub(super) async fn run_udp_association(
     vector: Arc<VectorInner>,
@@ -37,150 +53,137 @@ pub(super) async fn run_udp_association(
         },
         0,
     );
-    let udp = Arc::new(UdpSocket::bind(bind).await?);
+    let udp = UdpSocket::bind(bind).await?;
     let mut advertised = udp.local_addr()?;
     if advertised.ip().is_unspecified() && !local_ip.is_unspecified() {
         advertised.set_ip(local_ip);
     }
     write_reply(&mut control, REPLY_SUCCEEDED, &SocksAddress::Ip(advertised)).await?;
 
-    let association_shutdown = shutdown.child_token();
-    let client_endpoint = Arc::new(StdMutex::new(
-        requested_port.map(|port| SocketAddr::new(control_peer.ip(), port)),
-    ));
-    let mut flows: HashMap<SocksAddress, mpsc::Sender<QueuedLocalPacket>> = HashMap::new();
-    let mut tasks = JoinSet::new();
-    let active_targets = vector.socks_udp_target_admission.clone();
-    let mut packet = Vec::new();
-    let mut control_byte = [0u8; 1];
-
-    let outcome = loop {
-        tokio::select! {
-            _ = association_shutdown.cancelled() => break Ok(()),
-            result = control.read(&mut control_byte) => {
-                match result {
-                    Ok(0) => break Ok(()),
-                    Ok(_) => break Err(anyhow!("unexpected UDP ASSOCIATE control data")),
-                    Err(error) => break Err(error.into()),
-                }
-            }
-            ready = udp.readable() => {
-                if let Err(error) = ready {
-                    break Err(error.into());
-                }
-                if packet.is_empty() {
-                    packet.resize(SOCKS_UDP_PACKET_MAX, 0);
-                }
-                let (size, source) = match udp.try_recv_from(&mut packet) {
-                    Ok(received) => received,
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => continue,
-                    Err(error) => break Err(error.into()),
-                };
-                if source.ip() != control_peer.ip() {
-                    continue;
-                }
-                let Ok((target, fragment, payload)) = decode_udp_packet(&packet[..size]) else {
-                    continue;
-                };
-                if fragment != 0 || target.port() == 0 {
-                    continue;
-                }
-                if !accept_udp_source(&client_endpoint, control_peer.ip(), source) {
-                    continue;
-                }
-                let Ok(permit) = vector
-                    .local_udp_budget
-                    .clone()
-                    .try_acquire_many_owned(payload.len().max(1) as u32)
-                else {
-                    continue;
-                };
-                let mut payload = QueuedLocalPacket {
-                    payload: payload.to_vec(),
-                    _permit: permit,
-                };
-                if let Some(sender) = flows.get(&target) {
-                    match sender.try_send(payload) {
-                        Ok(()) | Err(TrySendError::Full(_)) => continue,
-                        Err(TrySendError::Closed(returned)) => payload = returned,
+    let mut endpoint = requested_port.map(|port| SocketAddr::new(control_peer.ip(), port));
+    let relay = async {
+        loop {
+            let (first, source) =
+                read_local(&vector, &udp, &mut endpoint, control_peer.ip()).await?;
+            let mut tunnel = match open_udp(vector.client.clone()).await {
+                Ok(tunnel) => tunnel,
+                Err(error) => {
+                    let error = anyhow::Error::new(error);
+                    if !crate::common::is_normal_close(&error) {
+                        vector
+                            .logger
+                            .error(format_args!("udp setup failed: {error:#}"));
                     }
-                    flows.remove(&target);
-                }
-                flows.retain(|_, sender| !sender.is_closed());
-                let Some(target_admission) = try_admit_udp_target(&active_targets) else {
-                    continue;
-                };
-                let (sender, receiver) = mpsc::channel(64);
-                if sender.try_send(payload).is_err() {
                     continue;
                 }
-                flows.insert(target.clone(), sender);
-                tasks.spawn(open_and_relay_udp_target(
-                    vector.clone(),
-                    udp.clone(),
-                    client_endpoint.clone(),
-                    target,
-                    receiver,
-                    association_shutdown.clone(),
-                    target_admission,
-                ));
-            }
-            Some(_) = tasks.join_next(), if !tasks.is_empty() => {
-                flows.retain(|_, sender| !sender.is_closed());
+            };
+            let result = relay_udp(&vector, &udp, source, &mut tunnel, first).await;
+            tunnel.close().await;
+            if let Err(error) = result
+                && !crate::common::is_normal_close(&error)
+            {
+                vector
+                    .logger
+                    .error(format_args!("udp forwarding failed: {error:#}"));
             }
         }
     };
-    association_shutdown.cancel();
-    flows.clear();
-    while tasks.join_next().await.is_some() {}
-    outcome
+
+    let mut control_byte = [0];
+    tokio::select! {
+        _ = shutdown.cancelled() => Ok(()),
+        read = control.read(&mut control_byte) => match read? {
+            0 => Ok(()),
+            _ => Err(anyhow!("unexpected UDP ASSOCIATE control data")),
+        },
+        result = relay => result,
+    }
 }
 
-async fn open_and_relay_udp_target(
-    vector: Arc<VectorInner>,
-    socket: Arc<UdpSocket>,
-    client_endpoint: Arc<StdMutex<Option<SocketAddr>>>,
-    target: SocksAddress,
-    outbound: mpsc::Receiver<QueuedLocalPacket>,
-    shutdown: CancellationToken,
-    _target_admission: OwnedSemaphorePermit,
-) {
-    let Ok(protocol_target) = to_target(&target) else {
-        return;
-    };
-    let tunnel = tokio::select! {
-        _ = shutdown.cancelled() => return,
-        result = open_udp(vector.client.clone(), &protocol_target) => match result {
-            Ok(tunnel) => tunnel,
-            Err(error) => {
-                let error = anyhow::Error::new(error);
-                if crate::common::is_normal_close(&error) { return; }
-                vector.logger.error(format_args!(
-                    "udp setup failed: {error:#}"
-                ));
-                return;
+async fn read_local(
+    vector: &VectorInner,
+    socket: &UdpSocket,
+    endpoint: &mut Option<SocketAddr>,
+    peer_ip: IpAddr,
+) -> Result<(BudgetedDatagram, SocketAddr)> {
+    loop {
+        socket.readable().await?;
+        let mut buffer = get_udp_buffer();
+        let (size, source) = match socket.try_recv_from(&mut buffer) {
+            Ok(received) => received,
+            Err(error) if udp_packet_error(&error) => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if source.ip() != peer_ip || endpoint.is_some_and(|expected| expected != source) {
+            continue;
+        }
+        let Some(datagram) = unwrap_socks_datagram(&buffer[..size]) else {
+            continue;
+        };
+        if !accept_udp_source(endpoint, peer_ip, source) {
+            continue;
+        }
+        if let Some(permit) = reserve_udp_budget(vector.local_udp_budget.clone(), datagram.len()) {
+            return Ok((
+                BudgetedDatagram::new(bytes::Bytes::copy_from_slice(datagram), permit),
+                source,
+            ));
+        }
+    }
+}
+
+async fn relay_udp(
+    vector: &VectorInner,
+    socket: &UdpSocket,
+    endpoint: SocketAddr,
+    tunnel: &mut UdpTunnel,
+    first: BudgetedDatagram,
+) -> Result<()> {
+    let cancel = tunnel.cancellation();
+    let (send, recv) = tunnel.split_mut();
+    let activity = tokio::sync::Notify::new();
+    let upload = async {
+        let mut datagram = first;
+        let mut expected = Some(endpoint);
+        loop {
+            if let Some(rate) = &vector.rate_limiter {
+                rate.wait_read(datagram.payload.len() as i64).await;
             }
-        },
+            if send.send(&datagram.payload).await? {
+                activity.notify_one();
+            }
+            drop(datagram);
+            (datagram, _) = read_local(vector, socket, &mut expected, endpoint.ip()).await?;
+        }
     };
-    relay_udp_target(
-        vector,
-        UdpClientSide {
-            socket,
-            endpoint: client_endpoint,
-            idle_timeout: udp_idle_timeout(),
-        },
-        target,
-        tunnel,
-        outbound,
-        shutdown,
-    )
-    .await;
-}
-
-pub(super) fn try_admit_udp_target(
-    admission: &Arc<tokio::sync::Semaphore>,
-) -> Option<OwnedSemaphorePermit> {
-    admission.clone().try_acquire_owned().ok()
+    let download = async {
+        let mut inbound = Vec::new();
+        let mut packet = Vec::new();
+        while let Some(datagram) = recv.recv_into(&mut inbound).await? {
+            let body = datagram.payload(&inbound);
+            if let Some(rate) = &vector.rate_limiter {
+                rate.wait_write(body.len() as i64).await;
+            }
+            wrap_socks_datagram(&mut packet, body);
+            if socket.send_to(&packet, endpoint).await.is_ok() {
+                activity.notify_one();
+            }
+        }
+        Ok(())
+    };
+    tokio::pin!(upload, download);
+    let timeout = udp_idle_timeout();
+    let idle = tokio::time::sleep(timeout);
+    tokio::pin!(idle);
+    loop {
+        tokio::select! {
+            _ = cancel.cancelled() => return Ok(()),
+            _ = &mut idle => return Ok(()),
+            result = &mut upload => return result,
+            result = &mut download => return result,
+            _ = activity.notified() => idle.as_mut().reset(Instant::now() + timeout),
+        }
+    }
 }
 
 pub(super) fn validate_udp_source_request(
@@ -199,107 +202,14 @@ pub(super) fn validate_udp_source_request(
 }
 
 pub(super) fn accept_udp_source(
-    endpoint: &StdMutex<Option<SocketAddr>>,
+    endpoint: &mut Option<SocketAddr>,
     peer_ip: IpAddr,
     source: SocketAddr,
 ) -> bool {
     if source.ip() != peer_ip {
         return false;
     }
-    let mut endpoint = endpoint.lock().unwrap_or_else(|lock| lock.into_inner());
-    match *endpoint {
-        Some(expected) => expected == source,
-        None => {
-            *endpoint = Some(source);
-            true
-        }
-    }
-}
-
-struct UdpClientSide {
-    socket: Arc<UdpSocket>,
-    endpoint: Arc<StdMutex<Option<SocketAddr>>>,
-    idle_timeout: std::time::Duration,
-}
-
-async fn relay_udp_target(
-    vector: Arc<VectorInner>,
-    client: UdpClientSide,
-    target: SocksAddress,
-    mut tunnel: UdpTunnel,
-    mut outbound: mpsc::Receiver<QueuedLocalPacket>,
-    shutdown: CancellationToken,
-) {
-    let mut inbound = Vec::new();
-    let mut local_packet = Vec::new();
-    let idle = tokio::time::sleep_until(Instant::now() + client.idle_timeout);
-    tokio::pin!(idle);
-    let tunnel_cancel = tunnel.cancellation();
-    let completion = 'relay: loop {
-        tokio::select! {
-            _ = shutdown.cancelled() => break Ok::<(), anyhow::Error>(()),
-            _ = tunnel_cancel.cancelled() => break Ok::<(), anyhow::Error>(()),
-            _ = &mut idle => break Ok(()),
-            payload = outbound.recv() => {
-                let Some(payload) = payload else { break Ok(()); };
-                let sent = tokio::select! {
-                    _ = shutdown.cancelled() => break 'relay Ok(()),
-                    _ = tunnel_cancel.cancelled() => break 'relay Ok(()),
-                    _ = &mut idle => break 'relay Ok(()),
-                    result = async {
-                        if let Some(rate) = &vector.rate_limiter {
-                            rate.wait_read(payload.payload.len() as i64).await;
-                        }
-                        tunnel.send(&payload.payload).await
-                    } => result,
-                };
-                if let Err(error) = sent { break Err(error); }
-                idle.as_mut().reset(Instant::now() + client.idle_timeout);
-            }
-            received = tunnel.recv_into(&mut inbound) => {
-                let packet = match received {
-                    Ok(Some(packet)) => packet,
-                    Ok(None) => break Ok(()),
-                    Err(error) => break Err(error),
-                };
-                let size = packet.len();
-                let endpoint = *client
-                    .endpoint
-                    .lock()
-                    .unwrap_or_else(|lock| lock.into_inner());
-                let Some(endpoint) = endpoint else { continue; };
-                if encode_udp_packet_into(&mut local_packet, &target, packet.payload(&inbound)).is_err() {
-                    continue;
-                }
-                let sent = tokio::select! {
-                    _ = shutdown.cancelled() => break 'relay Ok(()),
-                    _ = tunnel_cancel.cancelled() => break 'relay Ok(()),
-                    _ = &mut idle => break 'relay Ok(()),
-                    result = async {
-                        if let Some(rate) = &vector.rate_limiter {
-                            rate.wait_write(size as i64).await;
-                        }
-                        client.socket.send_to(&local_packet, endpoint).await
-                    } => result,
-                };
-                if let Err(error) = sent { break Err(error.into()); }
-                idle.as_mut().reset(Instant::now() + client.idle_timeout);
-            }
-        }
-    };
-    tunnel.close().await;
-    if let Err(error) = completion
-        && !crate::common::is_normal_close(&error)
-    {
-        vector
-            .logger
-            .error(format_args!("udp forwarding failed: {error:#}"));
-    }
-}
-
-struct QueuedLocalPacket {
-    payload: Vec<u8>,
-    _permit: OwnedSemaphorePermit,
+    *endpoint.get_or_insert(source) == source
 }
 
 #[cfg(test)]

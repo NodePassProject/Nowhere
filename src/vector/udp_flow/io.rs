@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use anyhow::{Result, bail};
 
 use crate::common::{BudgetedDatagram, UdpDatagramSend};
-use crate::protocol::write_udp_packet;
+use crate::protocol::{UDP_PACKET_MAX, decode_target, write_udp_packet};
 
 use super::{UdpReceiveTransport, UdpSendTransport, UdpTunnelReceiver, UdpTunnelSender};
 
@@ -17,6 +17,9 @@ impl UdpTunnelSender {
     pub(crate) async fn send(&mut self, payload: &[u8]) -> Result<bool> {
         if self.cancel.is_cancelled() {
             bail!("UDP Flow closed");
+        }
+        if payload.len() > UDP_PACKET_MAX {
+            return Ok(false);
         }
         let sent = match &mut self.transport {
             UdpSendTransport::Stream { writer, .. } => {
@@ -47,29 +50,34 @@ impl UdpTunnelReceiver {
         &mut self,
         payload: &mut Vec<u8>,
     ) -> Result<Option<ReceivedUdpPacket>> {
-        let packet = tokio::select! {
-            biased;
-            _ = self.cancel.cancelled() => return Ok(None),
-            packet = async {
-                match &mut self.transport {
-                    UdpReceiveTransport::Stream { reader, framing } => {
-                        Ok::<_, anyhow::Error>(framing.read_packet(reader, payload).await?
-                            .map(|size| ReceivedUdpPacket::Buffered(0..size)))
+        loop {
+            let packet = tokio::select! {
+                biased;
+                _ = self.cancel.cancelled() => return Ok(None),
+                packet = async {
+                    match &mut self.transport {
+                        UdpReceiveTransport::Stream { reader, framing } => {
+                            Ok::<_, anyhow::Error>(framing.read_packet(reader, payload).await?
+                                .map(|size| ReceivedUdpPacket::Buffered(0..size)))
+                        }
+                        UdpReceiveTransport::Quic(datagrams) => {
+                            Ok(datagrams.recv().await.map(ReceivedUdpPacket::Owned))
+                        }
                     }
-                    UdpReceiveTransport::Quic(datagrams) => {
-                        Ok(datagrams.recv().await.map(ReceivedUdpPacket::Owned))
-                    }
+                } => packet,
+            }?;
+            if let Some(packet) = &packet
+                && self.account
+            {
+                if decode_target(packet.payload(payload)).is_err() {
+                    continue;
                 }
-            } => packet,
-        }?;
-        if let Some(packet) = &packet
-            && self.account
-        {
-            self.stats
-                .udp_download_bytes
-                .fetch_add(packet.len() as u64, Ordering::Relaxed);
+                self.stats
+                    .udp_download_bytes
+                    .fetch_add(packet.len() as u64, Ordering::Relaxed);
+            }
+            return Ok(packet);
         }
-        Ok(packet)
     }
 }
 

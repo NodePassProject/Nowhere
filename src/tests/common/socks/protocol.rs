@@ -3,16 +3,12 @@
 
 //! SOCKS5 negotiation and packet framing tests.
 
-use anyhow::Result;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::*;
+use crate::protocol::test_support::addressed_datagram;
+use crate::protocol::{Target, UDP_PACKET_MAX};
 
-fn encode_udp_packet(address: &SocksAddress, payload: &[u8]) -> Result<Vec<u8>> {
-    let mut packet = Vec::with_capacity(3 + 22 + payload.len());
-    encode_udp_packet_into(&mut packet, address, payload)?;
-    Ok(packet)
-}
+use super::*;
 
 #[tokio::test]
 async fn negotiates_no_auth_and_reads_connect() {
@@ -64,54 +60,48 @@ async fn accepts_matching_rfc1929_credentials() {
 }
 
 #[test]
-fn udp_packet_round_trips_all_address_types_and_empty_payload() {
-    let addresses = [
-        SocksAddress::Ip("127.0.0.1:53".parse().unwrap()),
-        SocksAddress::Ip("[2001:db8::1]:5353".parse().unwrap()),
-        SocksAddress::Domain("example.com".into(), 443),
-    ];
-    for address in addresses {
-        let packet = encode_udp_packet(&address, &[]).unwrap();
-        let (decoded, fragment, payload) = decode_udp_packet(&packet).unwrap();
-        assert_eq!(decoded, address);
-        assert_eq!(fragment, 0);
-        assert!(payload.is_empty());
-    }
-}
-
-#[test]
-fn udp_parser_reports_fragment_and_rejects_truncation() {
-    let address = SocksAddress::Domain("example.com".into(), 53);
-    let mut packet = encode_udp_packet(&address, b"payload").unwrap();
-    packet[2] = 1;
-    let (_, fragment, payload) = decode_udp_packet(&packet).unwrap();
-    assert_eq!(fragment, 1);
-    assert_eq!(payload, b"payload");
-    assert!(decode_udp_packet(&packet[..5]).is_err());
-}
-
-#[test]
-fn udp_encoding_reuses_bounded_storage_for_large_packets_and_long_domains() {
-    let addresses = [
-        SocksAddress::Ip("127.0.0.1:53".parse().unwrap()),
-        SocksAddress::Ip("[::1]:53".parse().unwrap()),
-        SocksAddress::Domain("a".repeat(255), 53),
-    ];
-    for address in addresses {
+fn udp_round_trips_address_types_and_reuses_bounded_storage() {
+    let domain = [
+        "a".repeat(63),
+        "b".repeat(63),
+        "c".repeat(63),
+        "d".repeat(61),
+    ]
+    .join(".");
+    for target in [
+        Target::ip("127.0.0.1:53".parse().unwrap()).unwrap(),
+        Target::ip("[::1]:53".parse().unwrap()).unwrap(),
+        Target::domain(domain, 53).unwrap(),
+    ] {
         let mut packet = Vec::new();
-        let header_len = encode_udp_packet(&address, &[]).unwrap().len();
-        for size in [0, 32768, 32769, 65535, 1, 65535] {
-            let expected = vec![0x5a; size];
-            encode_udp_packet_into(&mut packet, &address, &expected).unwrap();
-            let (decoded, fragment, payload) = decode_udp_packet(&packet).unwrap();
-            assert_eq!(decoded, address);
-            assert_eq!(fragment, 0);
-            assert_eq!(payload, expected);
-            assert_eq!(packet.len(), header_len + size);
-            assert!(packet.capacity() <= header_len + u16::MAX as usize);
+        let max_payload = UDP_PACKET_MAX - target.encoded_len().unwrap();
+        for size in [0, 32768, max_payload, 1, max_payload] {
+            let body = addressed_datagram(&target, &vec![0x5a; size]);
+            wrap_socks_datagram(&mut packet, &body);
+            assert_eq!(&packet[..3], &[0, 0, 0]);
+            assert_eq!(unwrap_socks_datagram(&packet), Some(body.as_slice()));
+            assert!(packet.capacity() <= 3 + UDP_PACKET_MAX);
         }
         let allocation = packet.as_ptr();
-        encode_udp_packet_into(&mut packet, &address, b"next").unwrap();
+        let body = addressed_datagram(&target, b"next");
+        wrap_socks_datagram(&mut packet, &body);
         assert_eq!(packet.as_ptr(), allocation);
     }
+}
+
+#[test]
+fn udp_rejects_fragment_reserved_truncation_and_oversize() {
+    let body = addressed_datagram(&Target::domain("example.com", 53).unwrap(), b"");
+    let mut packet = Vec::new();
+    wrap_socks_datagram(&mut packet, &body);
+    for index in 0..3 {
+        packet[index] = 1;
+        assert!(unwrap_socks_datagram(&packet).is_none());
+        packet[index] = 0;
+    }
+    for size in 0..packet.len() {
+        assert!(unwrap_socks_datagram(&packet[..size]).is_none());
+    }
+    packet.resize(3 + UDP_PACKET_MAX + 1, 0);
+    assert!(unwrap_socks_datagram(&packet).is_none());
 }

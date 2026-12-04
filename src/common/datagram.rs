@@ -62,7 +62,9 @@ pub(crate) async fn send_quic_udp_packet(
         }
 
         let packet_id = take_packet_id(next_packet_id);
-        let fragments = encode_udp_fragments(flow_id, packet_id, payload, max_size)?;
+        let Ok(fragments) = encode_udp_fragments(flow_id, packet_id, payload, max_size) else {
+            return Ok(UdpDatagramSend::DroppedTooLarge);
+        };
         let mut retry = false;
         for fragment in fragments {
             match conn.send_datagram_wait(Bytes::from(fragment)).await {

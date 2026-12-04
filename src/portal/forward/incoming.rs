@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 use crate::protocol::{FlowKind, FlowResult, SetupResult, Target};
 use crate::transport::{QuicConnection, Stats};
@@ -26,32 +26,36 @@ pub(crate) enum Incoming {
     },
 }
 
+pub(super) enum IncomingRequest {
+    Tcp(Target),
+    Udp,
+}
+
 impl Incoming {
     pub(super) async fn request(
         &mut self,
         started: Option<FlowKind>,
-    ) -> Result<Option<(FlowKind, Target)>> {
+    ) -> Result<Option<IncomingRequest>> {
+        async fn read<R: AsyncRead + Unpin>(
+            reader: &mut R,
+            started: Option<FlowKind>,
+        ) -> Result<Option<IncomingRequest>> {
+            let kind = match started {
+                Some(kind) => Some(kind),
+                None => crate::protocol::read_flow_start(reader).await?,
+            };
+            Ok(match kind {
+                Some(FlowKind::Tcp) => Some(IncomingRequest::Tcp(
+                    crate::protocol::read_request(reader).await?,
+                )),
+                Some(FlowKind::Udp) => Some(IncomingRequest::Udp),
+                None => None,
+            })
+        }
+
         match self {
-            Self::Tls { reader, .. } => {
-                let kind = if let Some(kind) = started {
-                    kind
-                } else if let Some(kind) = crate::protocol::read_flow_start(reader).await? {
-                    kind
-                } else {
-                    return Ok(None);
-                };
-                Ok(Some((kind, crate::protocol::read_request(reader).await?)))
-            }
-            Self::Quic { recv, .. } => {
-                let kind = if let Some(kind) = started {
-                    kind
-                } else if let Some(kind) = crate::protocol::read_flow_start(recv).await? {
-                    kind
-                } else {
-                    return Ok(None);
-                };
-                Ok(Some((kind, crate::protocol::read_request(recv).await?)))
-            }
+            Self::Tls { reader, .. } => read(reader, started).await,
+            Self::Quic { recv, .. } => read(recv, started).await,
         }
     }
 

@@ -32,15 +32,18 @@ pub(crate) use lifecycle::ShutdownSignals;
 pub use logger::Logger;
 pub use network::bind_udp_addrs;
 pub(crate) use network::{
-    configure_tcp_listener, dial_tcp_with_policy, dial_udp_with_policy, filter_addrs_for_family,
-    is_normal_close, resolve_bind_addrs,
+    configure_tcp_listener, dial_tcp_with_policy, filter_addrs_for_family, is_normal_close,
+    resolve_bind_addrs,
 };
 pub(crate) use socks::{
     COMMAND_BIND, COMMAND_CONNECT, COMMAND_UDP_ASSOCIATE, OutboundDialer, OutboundUdpSocket,
     REPLY_ADDRESS_NOT_SUPPORTED, REPLY_COMMAND_NOT_SUPPORTED, REPLY_CONNECTION_NOT_ALLOWED,
     REPLY_GENERAL_FAILURE, REPLY_HOST_UNREACHABLE, REPLY_NETWORK_UNREACHABLE, REPLY_SUCCEEDED,
-    SocksAddress, SocksConfig, SocksCredentials, authenticate, decode_udp_packet,
-    encode_udp_packet_into, format_host_port, parse_host_port, parse_socks_value, read_request,
+    SocksAddress, SocksConfig, SocksCredentials, authenticate, format_host_port, parse_host_port,
+    parse_socks_value, read_request, udp_packet_error, unwrap_socks_datagram, wrap_socks_datagram,
     write_reply,
 };
 pub(crate) use tls::{certificate_sha256, new_server_configs_with_reload_interval};
+
+#[cfg(test)]
+pub(crate) use socks::{decode_udp_packet, encode_udp_packet_into};

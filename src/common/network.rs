@@ -115,28 +115,6 @@ pub(crate) async fn dial_tcp_with_policy(
         .context("common::util::dial_tcp_from_local_ip: dial timeout")?
 }
 
-pub(crate) async fn dial_udp_with_policy(
-    policy: &DialPolicy,
-    target: &str,
-    timeout: Duration,
-) -> Result<UdpSocket> {
-    let connect = async {
-        let addrs = lookup_host(target).await.with_context(|| {
-            format!("common::util::dial_udp_from_local_ip: failed to resolve target: {target}")
-        })?;
-
-        connect_udp_candidates(
-            policy,
-            filter_addrs_for_family(addrs, policy, AddressFamily::Any),
-        )
-        .await
-    };
-
-    tokio::time::timeout(timeout, connect)
-        .await
-        .context("common::util::dial_udp_from_local_ip: dial timeout")?
-}
-
 async fn connect_tcp_candidates(
     policy: &DialPolicy,
     addresses: Vec<SocketAddr>,
@@ -149,21 +127,6 @@ async fn connect_tcp_candidates(
         }
     }
     Err(last_err.unwrap_or_else(|| anyhow!("common::util::dial_tcp_from_local_ip: no target address matches configured address family")))
-}
-
-async fn connect_udp_candidates(
-    policy: &DialPolicy,
-    addresses: Vec<SocketAddr>,
-) -> Result<UdpSocket> {
-    let mut last_err = None;
-    for address in addresses {
-        match connect_udp_addr(policy.local_ip(address.ip())?, address).await {
-            Ok(socket) => return Ok(socket),
-            Err(error) => last_err = Some(error),
-        }
-    }
-    Err(last_err
-        .unwrap_or_else(|| anyhow!("common::util::dial_udp_from_local_ip: no target address")))
 }
 
 pub(crate) fn filter_addrs_for_family(
