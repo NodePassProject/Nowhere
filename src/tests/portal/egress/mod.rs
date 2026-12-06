@@ -3,7 +3,61 @@
 
 //! Portal Egress availability, shared exit bridging, counters, and disconnect cleanup tests.
 
+use crate::protocol::test_support::addressed_datagram;
+
 use super::*;
+
+#[tokio::test]
+async fn egress_direct_delivers_repeated_domain_datagrams_and_preserves_reply_source() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let peer = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let address = peer.local_addr().unwrap();
+        let domain = Target::domain("localhost", address.port()).unwrap();
+        for carrier in ["tcp", "udp"] {
+            let h = Harness::new("egress", false).await;
+            let mut url = h.url("egress", carrier, false);
+            url.query_pairs_mut().append_pair("dial", "127.0.0.1");
+            let egress = crate::Egress::new(url, Logger).unwrap();
+            let task = tokio::spawn(egress.run());
+            while !h.inner.egress_registry.as_ref().unwrap().online() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let client = h.client(carrier, false);
+            let mut tunnel = crate::vector::udp_flow::open_udp(client.clone())
+                .await
+                .unwrap();
+            let mut buffer = Vec::new();
+            let mut source = None;
+            for payload in [b"first".as_slice(), b"second"] {
+                assert!(
+                    tunnel
+                        .send(&addressed_datagram(&domain, payload))
+                        .await
+                        .unwrap()
+                );
+                let mut received = [0; 16];
+                let (size, from) = peer.recv_from(&mut received).await.unwrap();
+                assert_eq!(&received[..size], payload);
+                assert_eq!(*source.get_or_insert(from), from);
+                peer.send_to(payload, from).await.unwrap();
+                let packet = tunnel.recv_into(&mut buffer).await.unwrap().unwrap();
+                assert_eq!(
+                    packet.payload(&buffer),
+                    addressed_datagram(&Target::Ip(address), payload)
+                );
+            }
+            tunnel.close().await;
+            client
+                .close(tokio::time::Instant::now() + Duration::from_secs(1))
+                .await;
+            task.abort();
+            let _ = task.await;
+            h.close().await;
+        }
+    })
+    .await
+    .unwrap();
+}
 
 #[test]
 fn configured_udp_budget_is_consumed_by_each_quic_role() {

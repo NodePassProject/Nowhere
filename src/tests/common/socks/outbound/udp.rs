@@ -34,7 +34,13 @@ async fn udp_associate_wraps_payload_and_keeps_control_alive() {
         let mut packet = [0u8; 512];
         for expected in [b"hello".as_slice(), b"bye".as_slice()] {
             let (size, peer) = relay.recv_from(&mut packet).await.unwrap();
-            let (_, payload) = decode_udp_packet(&packet[..size]).unwrap();
+            let (address, payload) = decode_udp_packet(&packet[..size]).unwrap();
+            let (host, port) = if expected == b"hello" {
+                ("dns.test", 53)
+            } else {
+                ("other.io", 54)
+            };
+            assert_eq!(address, SocksAddress::Domain(host.into(), port));
             assert_eq!(payload, expected);
             if expected == b"hello" {
                 let mut fragmented = packet[..size].to_vec();
