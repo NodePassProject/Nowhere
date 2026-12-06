@@ -294,7 +294,7 @@ and Egress, including configurations that do not use TLS Egress registrations.
 |---|---|---|
 | `NOW_TCP_DATA_BUF_SIZE` | `32768` | TCP copy buffer bytes |
 | `NOW_TCP_DIAL_TIMEOUT` | `15s` | TCP target dial limit |
-| `NOW_UDP_DIAL_TIMEOUT` | `15s` | SOCKS UDP Association setup and per-datagram Direct resolution and send limit |
+| `NOW_UDP_DIAL_TIMEOUT` | `15s` | SOCKS UDP Association setup and per-datagram Direct send limit, including any DNS lookup |
 | `NOW_HANDSHAKE_TIMEOUT` | Shared Key-derived `3s`–`30s` | Transport/authentication limit |
 | `NOW_FLOW_SETUP_TIMEOUT` | `20s` | Complete Flow setup operation deadline |
 | `NOW_TCP_READ_TIMEOUT` | `30s` | TCP half-close completion limit |

@@ -48,6 +48,17 @@ the same body. QUIC FRAGMENT divides that body and uses its length as
 - Direct uses one unconnected UDP socket per available address family on the
   Flow. The dial policy governs source binding and eligible DNS candidates.
   Replies carry the sender IP and port reported by the bound socket.
+- A Direct outlet resolves a domain and port on first use and records the
+  endpoint after the local socket accepts the complete datagram. Each Flow
+  retains up to 64 mappings, allocated on demand. Domain comparison is ASCII
+  case-insensitive. A hit reuses the endpoint and marks it as most recently
+  used. A successful insertion into a full cache evicts the least recently
+  used mapping. The cache has no TTL and is released when the Flow closes.
+- A send error or timeout on a cached endpoint drops the datagram and retains
+  the mapping. If the endpoint's address family has been marked permanently
+  failed, Direct discards that mapping on use and resolves again using the
+  remaining socket. IP destinations use their supplied endpoint directly.
+  Domain resolution takes place at the Direct outlet, on Portal or Egress.
 - Outbound SOCKS5 uses one Association per Flow. Its UDP relay header adds
   three zero bytes before the NW3 body. Fragmented SOCKS UDP frames are
   discarded. The relay's returned address is preserved, including Domain.
