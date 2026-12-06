@@ -39,9 +39,9 @@ pub(crate) use socks::{
     COMMAND_BIND, COMMAND_CONNECT, COMMAND_UDP_ASSOCIATE, OutboundDialer, OutboundUdpSocket,
     REPLY_ADDRESS_NOT_SUPPORTED, REPLY_COMMAND_NOT_SUPPORTED, REPLY_CONNECTION_NOT_ALLOWED,
     REPLY_GENERAL_FAILURE, REPLY_HOST_UNREACHABLE, REPLY_NETWORK_UNREACHABLE, REPLY_SUCCEEDED,
-    SocksAddress, SocksConfig, SocksCredentials, authenticate, format_host_port, parse_host_port,
-    parse_socks_value, read_request, udp_packet_error, unwrap_socks_datagram, wrap_socks_datagram,
-    write_reply,
+    SocksAddress, SocksConfig, SocksCredentials, UdpSendState, authenticate, format_host_port,
+    parse_host_port, parse_socks_value, read_request, udp_packet_error, unwrap_socks_datagram,
+    wrap_socks_datagram, write_reply,
 };
 pub(crate) use tls::{certificate_sha256, new_server_configs_with_reload_interval};
 

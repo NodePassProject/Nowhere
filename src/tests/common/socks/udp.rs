@@ -41,17 +41,18 @@ async fn direct_socket_shares_source_port_and_reports_actual_reply_source() {
         let socket = OutboundUdpSocket::Direct(
             DirectUdpSocket::bind(&"127.0.0.1".into(), Duration::from_secs(1)).unwrap(),
         );
+        let mut state = UdpSendState::default();
         let mut source = None;
         for peer in [&first, &second] {
             let target = Target::ip(peer.local_addr().unwrap()).unwrap();
             let packet = addressed_datagram(&target, b"");
-            assert!(socket.send(&packet, &mut Vec::new()).await);
+            assert!(socket.send(&packet, &mut state).await);
             let (size, actual) = peer.recv_from(&mut [0; 16]).await.unwrap();
             assert_eq!(size, 0);
             assert_eq!(*source.get_or_insert(actual), actual);
         }
 
-        assert!(!socket.send(&[0xff], &mut Vec::new()).await);
+        assert!(!socket.send(&[0xff], &mut state).await);
         let third = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         third.send_to(b"reply", source.unwrap()).await.unwrap();
         let mut output = Vec::new();

@@ -22,7 +22,7 @@ pub(crate) use protocol::{
     REPLY_HOST_UNREACHABLE, REPLY_NETWORK_UNREACHABLE, REPLY_SUCCEEDED, SocksAddress, authenticate,
     read_request, unwrap_socks_datagram, wrap_socks_datagram, write_reply,
 };
-pub(crate) use udp::{OutboundUdpSocket, udp_packet_error};
+pub(crate) use udp::{OutboundUdpSocket, UdpSendState, udp_packet_error};
 
 #[cfg(test)]
 #[path = "../tests/common/socks/support.rs"]

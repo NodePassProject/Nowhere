@@ -3,6 +3,8 @@
 
 //! SOCKS outbound udp regression tests.
 
+use crate::common::UdpSendState;
+
 use super::*;
 
 #[tokio::test]
@@ -49,16 +51,14 @@ async fn udp_associate_wraps_payload_and_keeps_control_alive() {
     let config = parse(&format!("portal://secret@127.0.0.1:2000?out={endpoint}")).unwrap();
     let dialer = OutboundDialer::new("127.0.0.1".into(), config);
     let socket = dialer.open_udp(Duration::from_secs(2)).await.unwrap();
-    let mut packet = Vec::new();
+    let mut state = UdpSendState::default();
     let hello = addressed_datagram(&Target::domain("dns.test", 53).unwrap(), b"hello");
-    assert!(socket.send(&hello, &mut packet).await);
+    assert!(socket.send(&hello, &mut state).await);
     let mut payload = Vec::new();
     socket.recv_into(&mut payload).await.unwrap();
     assert_eq!(payload, hello);
-    let capacity = packet.capacity();
     let bye = addressed_datagram(&Target::domain("other.io", 54).unwrap(), b"bye");
-    assert!(socket.send(&bye, &mut packet).await);
-    assert_eq!(packet.capacity(), capacity);
+    assert!(socket.send(&bye, &mut state).await);
     socket.recv_into(&mut payload).await.unwrap();
     assert_eq!(payload, bye);
     drop(socket);

@@ -3,6 +3,8 @@
 
 //! SOCKS outbound policy regression tests.
 
+use crate::common::UdpSendState;
+
 use super::*;
 
 #[tokio::test]
@@ -37,7 +39,10 @@ async fn direct_ip_targets_apply_source_policy_and_reject_source_family_conflict
         let socket = dialer.open_udp(Duration::from_secs(2)).await.unwrap();
         assert!(
             socket
-                .send(&addressed_datagram(&target, b"direct"), &mut Vec::new())
+                .send(
+                    &addressed_datagram(&target, b"direct"),
+                    &mut UdpSendState::default()
+                )
                 .await
         );
         let mut bytes = [0; 16];
@@ -60,7 +65,7 @@ async fn direct_ip_targets_apply_source_policy_and_reject_source_family_conflict
             !socket
                 .send(
                     &addressed_datagram(&target, b"invalid family"),
-                    &mut Vec::new()
+                    &mut UdpSendState::default()
                 )
                 .await
         );
@@ -111,7 +116,7 @@ async fn socks_control_and_udp_relay_select_sources_independently() {
         let socket = dialer.open_udp(Duration::from_secs(2)).await.unwrap();
         let datagram =
             addressed_datagram(&Target::domain("remote.test", 53).unwrap(), b"cross-family");
-        assert!(socket.send(&datagram, &mut Vec::new()).await);
+        assert!(socket.send(&datagram, &mut UdpSendState::default()).await);
         let mut payload = Vec::new();
         socket.recv_into(&mut payload).await.unwrap();
         assert_eq!(payload, datagram);
@@ -219,7 +224,10 @@ async fn omitted_source_family_remains_automatic_for_tcp_and_udp() {
             let socket = dialer.open_udp(Duration::from_secs(2)).await.unwrap();
             assert!(
                 socket
-                    .send(&addressed_datagram(&target, b"automatic"), &mut Vec::new())
+                    .send(
+                        &addressed_datagram(&target, b"automatic"),
+                        &mut UdpSendState::default()
+                    )
                     .await
             );
             let mut bytes = [0; 16];

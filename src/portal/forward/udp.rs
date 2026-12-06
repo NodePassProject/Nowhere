@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use anyhow::{Context, Result};
 use tokio_util::sync::CancellationToken;
 
-use crate::common::OutboundUdpSocket;
+use crate::common::{OutboundUdpSocket, UdpSendState};
 use crate::portal::egress;
 use crate::protocol::SetupResult;
 use crate::vector::UdpTunnel;
@@ -131,9 +131,9 @@ impl UdpTarget {
 }
 
 impl TargetSender<'_> {
-    async fn send(&mut self, payload: &[u8], scratch: &mut Vec<u8>) -> Result<bool> {
+    async fn send(&mut self, payload: &[u8], state: &mut UdpSendState) -> Result<bool> {
         match self {
-            Self::Network(socket) => Ok(socket.send(payload, scratch).await),
+            Self::Network(socket) => Ok(socket.send(payload, state).await),
             Self::Tunnel(sender) => sender.send(payload).await,
         }
     }
@@ -171,8 +171,8 @@ async fn relay_udp(
     let (mut target_send, mut target_recv) = target.split_mut();
     let activity = tokio::sync::Notify::new();
     let mut input_buffer = Vec::new();
-    let mut scratch = Vec::new();
     let upload = async {
+        let mut state = UdpSendState::default();
         loop {
             let Some(packet) = recv.recv_into(&mut input_buffer).await? else {
                 return Ok::<_, anyhow::Error>(());
@@ -181,7 +181,7 @@ async fn relay_udp(
             if let Some(rate) = &forward.rate {
                 rate.wait_read(payload.len() as i64).await;
             }
-            if target_send.send(payload, &mut scratch).await? {
+            if target_send.send(payload, &mut state).await? {
                 forward
                     .stats
                     .udp_upload_bytes

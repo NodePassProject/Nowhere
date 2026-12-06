@@ -3,6 +3,7 @@
 
 //! Addressed UDP relay through direct sockets or a SOCKS5 association.
 
+use std::collections::VecDeque;
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,13 +21,27 @@ use crate::transport::get_udp_buffer;
 
 use super::protocol::{unwrap_socks_datagram, wrap_socks_datagram};
 
+const DIRECT_UDP_ENDPOINT_CAPACITY: usize = 64;
+
+struct DirectUdpEndpoint {
+    host: String,
+    port: u16,
+    address: SocketAddr,
+}
+
+#[derive(Default)]
+pub(crate) struct UdpSendState {
+    endpoints: VecDeque<DirectUdpEndpoint>,
+    socks_packet: Vec<u8>,
+}
+
 pub(crate) enum OutboundUdpSocket {
     Direct(DirectUdpSocket),
     Socks(SocksUdpAssociation),
 }
 
 impl OutboundUdpSocket {
-    pub(crate) async fn send(&self, datagram: &[u8], scratch: &mut Vec<u8>) -> bool {
+    pub(crate) async fn send(&self, datagram: &[u8], state: &mut UdpSendState) -> bool {
         if datagram.len() > UDP_PACKET_MAX {
             return false;
         }
@@ -34,10 +49,19 @@ impl OutboundUdpSocket {
             return false;
         };
         match self {
-            Self::Direct(socket) => socket.send(address, &datagram[offset..]).await,
+            Self::Direct(socket) => {
+                socket
+                    .send(
+                        address,
+                        &datagram[offset..],
+                        &mut state.endpoints,
+                        async |host, port| Ok(lookup_host((host, port)).await?.collect()),
+                    )
+                    .await
+            }
             Self::Socks(association) => {
-                wrap_socks_datagram(scratch, datagram);
-                matches!(association.socket.send(scratch).await, Ok(size) if size == scratch.len())
+                wrap_socks_datagram(&mut state.socks_packet, datagram);
+                matches!(association.socket.send(&state.socks_packet).await, Ok(size) if size == state.socks_packet.len())
             }
         }
     }
@@ -110,34 +134,68 @@ impl DirectUdpSocket {
         })
     }
 
-    async fn send(&self, address: Target, payload: &[u8]) -> bool {
-        let send = |address: SocketAddr| async move {
-            let socket = match address.ip() {
-                IpAddr::V4(_) => &self.v4,
-                IpAddr::V6(_) => &self.v6,
-            };
-            match socket {
-                Some(family) if !family.failed.load(Ordering::Relaxed) => {
-                    matches!(family.socket.send_to(payload, address).await, Ok(size) if size == payload.len())
-                }
-                _ => false,
-            }
+    fn live_socket(&self, address: SocketAddr) -> Option<&UdpSocket> {
+        let family = match address.ip() {
+            IpAddr::V4(_) => self.v4.as_ref(),
+            IpAddr::V6(_) => self.v6.as_ref(),
         };
+        family
+            .filter(|family| !family.failed.load(Ordering::Relaxed))
+            .map(|family| &family.socket)
+    }
+
+    async fn send(
+        &self,
+        target: Target,
+        payload: &[u8],
+        endpoints: &mut VecDeque<DirectUdpEndpoint>,
+        resolve: impl AsyncFnOnce(&str, u16) -> io::Result<Vec<SocketAddr>>,
+    ) -> bool {
+        async fn send_to(socket: &UdpSocket, payload: &[u8], address: SocketAddr) -> bool {
+            matches!(socket.send_to(payload, address).await, Ok(size) if size == payload.len())
+        }
+
         tokio::time::timeout(self.timeout, async {
-            match address {
-                Target::Ip(address) => send(address).await,
-                Target::Domain { host, port } => {
-                    let Ok(addresses) = lookup_host((host.as_str(), port)).await else {
+            let (host, port) = match target {
+                Target::Ip(address) => {
+                    let Some(socket) = self.live_socket(address) else {
                         return false;
                     };
-                    for address in addresses {
-                        if send(address).await {
-                            return true;
-                        }
-                    }
-                    false
+                    return send_to(socket, payload, address).await;
+                }
+                Target::Domain { host, port } => (host, port),
+            };
+            if let Some(index) = endpoints
+                .iter()
+                .position(|entry| entry.port == port && entry.host.eq_ignore_ascii_case(&host))
+            {
+                let entry = endpoints.remove(index).expect("cached UDP endpoint");
+                let address = entry.address;
+                if let Some(socket) = self.live_socket(address) {
+                    endpoints.push_front(entry);
+                    return send_to(socket, payload, address).await;
                 }
             }
+
+            let Ok(addresses) = resolve(&host, port).await else {
+                return false;
+            };
+            for address in addresses {
+                if let Some(socket) = self.live_socket(address)
+                    && send_to(socket, payload, address).await
+                {
+                    if endpoints.len() == DIRECT_UDP_ENDPOINT_CAPACITY {
+                        endpoints.pop_back();
+                    }
+                    endpoints.push_front(DirectUdpEndpoint {
+                        host,
+                        port,
+                        address,
+                    });
+                    return true;
+                }
+            }
+            false
         })
         .await
         .unwrap_or(false)

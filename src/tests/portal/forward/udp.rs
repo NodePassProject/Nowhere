@@ -43,7 +43,7 @@ async fn socks_target_receiver_preserves_address_and_releases_storage_before_wai
         let socket = OutboundDialer::new(DialPolicy::default(), config)
             .open_udp(Duration::from_secs(1))
             .await.unwrap();
-        assert!(socket.send(&addressed_datagram(&Target::domain("example.com", 53).unwrap(), b"request"), &mut Vec::new()).await);
+        assert!(socket.send(&addressed_datagram(&Target::domain("example.com", 53).unwrap(), b"request"), &mut UdpSendState::default()).await);
         let _control = proxy.await.unwrap();
         let mut receiver = TargetReceiver::Network(&socket);
         let mut buffer = Vec::with_capacity(u16::MAX as usize + 262);
@@ -83,7 +83,7 @@ async fn blocked_download_retains_only_the_payload_and_still_cancels_or_times_ou
             .unwrap();
         let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let probe = addressed_datagram(&Target::Ip(peer.local_addr().unwrap()), b"probe");
-        assert!(socket.send(&probe, &mut Vec::new()).await);
+        assert!(socket.send(&probe, &mut UdpSendState::default()).await);
         let (_, source) = peer.recv_from(&mut [0; 16]).await.unwrap();
         peer.connect(source).await.unwrap();
         let mut target = UdpTarget::Network(socket);
