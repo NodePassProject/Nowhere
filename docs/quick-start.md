@@ -103,5 +103,5 @@ register a remote Egress with `out=egress`.
 | Next step | Guide |
 |---|---|
 | Choose listeners, transports or a SOCKS5 upstream | [Configuration](configuration.md) |
-| Place target access on another host | [Egress](egress.md) |
+| Place target access on another host | [Configure Egress](egress.md#configure-the-peers) |
 | Diagnose setup or observe a service | [Operations](operations.md) |

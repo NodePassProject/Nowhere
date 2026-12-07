@@ -1,9 +1,8 @@
 # Security
 
 Understand trust, authentication, transport admission and the limits of local
-and network isolation. Wire contracts follow the
-[Core specification](protocol.md), [Prelude Extension](prelude.md) and
-[Egress Extension](egress.md).
+and network isolation. See the [NW3 specification entry](protocol.md) and
+[Egress Extension](egress.md) for the wire contracts.
 
 ## Contents
 
@@ -47,11 +46,9 @@ certificate rotation with pinned clients, which each accept one configured pin.
 
 ## Connection authentication
 
-AuthFrame is a 16-byte HMAC tag over the transport byte and normal TLS exporter.
-Tags are compared in constant time and bind authentication to the connection,
-transport and role, including on resumed TLS connections. The
-[Core specification](protocol.md) defines Vector authentication; the
-[Egress Extension](egress.md#authentication) defines the additional role key.
+AuthFrame binds the Shared Key to the connection, transport and role.
+See [NW3 authentication](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#authentication) and
+[Egress authentication](egress.md#authentication).
 
 ### Shared Key authority
 
@@ -84,31 +81,25 @@ ASSOCIATE. See [SOCKS5 ingress](configuration.md#socks5-ingress).
 
 ## Morph transport protection
 
-Morph masks the transport bytes selected by the local [grade](grade.md)
-using the configured [cipher](cipher.md). TLS and QUIC provide authenticated
-encryption and integrity. TCP bootstrap authentication and UDP version
-filtering apply at different ingress stages. Target access requires
-AuthFrame authentication.
+TLS and QUIC provide authenticated encryption and integrity. Portal also
+checks Morph TCP bootstrap authentication and filters QUIC versions on Morph
+UDP ingress. Target access requires AuthFrame authentication. See
+[Morph in NW3](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#morph).
 
 ### Cipher and Nonce limits
 
-Each TCP direction permits `2^38 - 64` bytes with ChaCha20-IETF or
-`2^48` bytes (256 TiB) with AES-128-CTR. The 96-bit TCP Nonce is randomly
-generated, so uniqueness across connections sharing a key is probabilistic.
-Reusing a Nonce with the same direction key and Cipher repeats the outer
-Morph keystream. The Prelude Counter is independent of the connection Nonce.
+The TCP Nonce is generated randomly, so uniqueness across connections sharing
+a key is probabilistic. Reusing a Nonce with the same direction key and Cipher
+repeats the keystream. For UDP, Nowhere samples Nonces from a ChaCha20 stream
+seeded from the system CSPRNG and reseeds before exhaustion. See the
+[Cipher limits](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#morph-ciphers).
 
 ### TCP bootstrap and replay
 
-Portal requires a valid 14-byte Prelude Tag and Counter before ClientHello
-parsing. All configured [Prelude policies](configuration.md#tcp-morph-prelude)
-use the same authentication and replay checks.
-
-Replay precheck precedes silent ClientHello parsing. After rustls Acceptor
-accepts ClientHello, Portal checks the deadline and atomically rechecks and
-commits replay state before any TLS response. Incomplete or malformed
-ClientHello does not reserve a Counter. Later TLS or AuthFrame failures do not
-undo a commit.
+Nowhere shares one client Identity and Counter sequence across a Vector or
+Egress instance's Morph TCP attempts. The client creates the sequence on
+first use and keeps it in memory. Portal shares replay state across its TCP
+listeners. See [Morph TCP Prelude](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#morph-tcp-prelude).
 
 Each Identity has a 1024-bit replay window while it remains in the
 16,384-entry FIFO registry. Eviction or Portal restart removes its history.
@@ -182,11 +173,8 @@ AuthFrame or business Flow admission.
 
 ### Morph UDP Prelude
 
-The [UDP Prelude](prelude.md#morph-udp-prelude) contains 12 policy-generated
-random bytes. It provides neither identity authentication nor replay protection
-and is separate from every encrypted datagram's Morph Nonce. Portal silently
-discards it without a response or authentication state. QUIC uses TLS 1.3 and
-AuthFrame for connection protection and authentication.
+The UDP Prelude adds no admission or replay state at Portal. See the
+[UDP Morph prelude setting](configuration.md#udp-morph-prelude).
 
 ## Observable boundaries
 
@@ -260,15 +248,15 @@ without truncation. ID exhaustion stops admission and triggers a bounded drain
 and close or reconnect. FIN, RESET, STOP_SENDING, idle timeout and connection loss
 reclaim UDP routes independently of CLOSE DATAGRAM delivery.
 
-Egress registers only when Portal has `out=egress`. Queue claims and cleanup
-are tied to the actual connection. Egress waits for ACCEPTED before target work.
-Offline Flows wait within the setup deadline, without local fallback. Vector
-connection acquisition, request writing and READY reading share one Flow setup
-deadline; timeout drops pending streams and UDP routes. A temporary first-Flow
-QUIC connection is closed, while a reused connection retains its other Flows.
-QUIC Egress registration bounds Stream acquisition, AuthFrame sending and the
-complete ACCEPTED reply with one handshake deadline. See
-[Egress ownership](egress.md#registration-ownership-and-lifetime).
+Vector connection acquisition, request writing and READY reading share one
+Flow setup deadline. Timeout drops pending streams and UDP routes. Vector closes
+a temporary first-Flow QUIC connection and preserves unrelated Flows on a reused
+connection.
+
+Egress target access requires its authenticated registration and a Portal
+Request. Each claimed Flow is tied to its selected Egress connection. See
+[Egress registration](egress.md#registration) and
+[ownership and lifetime](egress.md#registration-ownership-and-lifetime).
 
 DNS and target sockets belong to the selected exit. Direct UDP receives
 from any sender that reaches its bound socket and forwards the actual source

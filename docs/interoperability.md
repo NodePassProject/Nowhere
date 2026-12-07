@@ -1,8 +1,8 @@
 # Interoperability
 
 Validate independent Nowhere Protocol implementations against Nowhere's Rust
-runtime. The [protocol reference](protocol.md) describes the Wire contracts for
-authentication, Morph, Flow framing, addressed UDP and remote exits.
+runtime. See the [NW3 specification entry](protocol.md) and the
+[Egress Extension](egress.md) for the wire contracts.
 
 ## Contents
 
@@ -10,18 +10,18 @@ authentication, Morph, Flow framing, addressed UDP and remote exits.
 - [Flow direction and framing](#flow-direction-and-framing)
 - [UDP delivery and lifetime](#udp-delivery-and-lifetime)
 - [Morph](#morph)
+- [Egress](#egress)
 - [Validation and observation](#validation-and-observation)
 
 ## Transport and authentication
 
-Follow [Core transport and authentication](protocol.md).
-When connecting to Nowhere, use its [Shared Key provisioning](configuration.md)
-and [certificate trust](security.md#certificate-trust) interfaces. Configuration URL
-parsing is independent of the authenticated Wire frames.
+Use Nowhere's [Shared Key provisioning](configuration.md) and
+[certificate trust](security.md#certificate-trust) interfaces. Derive the
+connection tag as specified by [NW3 authentication](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#authentication).
 
-Test fresh and resumed connections, invalid credentials and replayed tags. A
-failed connection must not dial a target or claim Egress registration ownership.
-The authentication fixtures include Egress tags for both TLS and QUIC.
+Test fresh and resumed connections, invalid credentials and replayed tags. Failed
+authentication must not dial a target or claim Egress registration ownership.
+The [authentication fixtures](../src/tests/protocol/vectors.json) include Egress tags for both carriers.
 
 ## Flow direction and framing
 
@@ -30,20 +30,18 @@ Stream 0, a pipelined first request, partial reads, reserved-bit decoding, TCP
 half-close, rejection before READY and failure isolation after READY.
 
 Vector uses the same Request and data formats with all Portal outlets.
-Egress peers test the [registration barrier](egress.md#registration),
-role-direction rejection and [registration ownership](egress.md#registration-ownership-and-lifetime).
 
 ## UDP delivery and lifetime
 
 Validate multiple destinations on one Flow, actual return addresses, empty
-UDP payloads, Stream-derived ID boundaries, fragmented addressed datagrams,
-out-of-order delivery, duplicate/conflicting fragments and unknown or not-yet-ready
-routes. Missing QUIC DATAGRAM capability must not trigger a hidden carrier fallback.
+UDP payloads, missing or invalid addresses, and stream-derived ID boundaries.
+Include missing QUIC DATAGRAM support, fragmented bodies, out-of-order delivery,
+duplicate or conflicting fragments, and unknown or not-yet-ready routes. See
+[UDP forwarding](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#udp-forwarding) and [QUIC UDP frames](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#quic-udp-frames).
 
 Exercise control-stream FIN, reset and STOP_SENDING without relying on a CLOSE
 DATAGRAM. Reassembly and queue pressure must not prevent unrelated Flows from
-making progress. For Egress, validate both bridge legs and verify that
-disconnect cleanup releases the associated Flows.
+making progress.
 
 Anywhere delivers IP replies to the tunnel with their source address and port.
 A Flow for a Synthetic IP preserves that address on return. In the fixed-target
@@ -54,41 +52,41 @@ The adapter uses the address in the datagram without a DNS lookup.
 
 ## Morph
 
-Peers use the same Morph enable setting and, when enabled, the same
-[Grade](grade.md) and [Cipher](cipher.md). Cover Off, Full and Core, including
-TCP partial reads and writes, absolute Cipher offsets, UDP segmentation
-boundaries and nonce overhead. The receive path must accept the 64-byte Prelude
-independently of the sender's generation policy. Nowhere's
-[prelude policies](configuration.md#tcp-morph-prelude) do not require a matching
-policy on the peer.
+Cover disabled Morph and both Grades with both Ciphers. Check partial TCP I/O,
+absolute Cipher offsets, exhaustion, and the 41- and 42-byte QUIC boundary.
+Verify per-datagram Nonces when grouping datagrams for socket I/O. Compare
+fixed inputs and expected bytes with the [Morph regression cases](testing.md#regression-requirements).
 
-Morph TCP senders must encode the [Prelude Extension](prelude.md). Portal
-requires a valid Tag and Counter independently of the generation policy.
-Invalid Tags are rejected before ClientHello parsing. Replay precheck precedes
-silent ClientHello acceptance; successful acceptance precedes atomic replay
-commit and TLS responses. There is no unauthenticated Prelude fallback.
+Exercise all three [TCP Prelude policies](configuration.md#tcp-morph-prelude).
+Include invalid Tags, zero and replayed Counters, and incomplete or invalid
+ClientHello input. Test that successful syntax acceptance commits the Counter
+before any TLS response, including when later AuthFrame validation fails.
+Check [Portal's socket closure policy](security.md#tcp-socket-closure) through
+TLS and AuthFrame validation and confirm normal authenticated half-close.
 
-| Sender | This Portal's Morph TCP ingress |
-|---|---|
-| Without authenticated Prelude | Rejected silently |
-| With valid authenticated Prelude | Accepted subject to TLS, AuthFrame and replay checks |
+### Morph UDP Prelude
 
-Test all three policies, invalid Tags, unauthenticated input, invalid and
-replayed Counters, and the commit boundary after ClientHello acceptance. Verify
-that zero linger remains enabled through TLS and AuthFrame validation and is
-restored only after complete authorized Vector or Egress authentication within
-the deadline. Check normal authenticated close and half-close behavior and
-standard TLS (`morph=0`) coverage.
+Check one Prelude per new client socket, including when submission must be
+retried. Test that Portal can process the first masked QUIC datagram when
+the independent Prelude is lost, and that short datagrams get no response.
+See the [Morph UDP envelope](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#morph-udp-envelope).
 
-### Morph UDP Prelude compatibility
+## Egress
 
-Morph-enabled Vector and Egress QUIC clients send one independent 12-byte
-[UDP Prelude](prelude.md#morph-udp-prelude) per socket. Portal silently discards
-Morph UDP datagrams of 12 bytes or less and does not require a Prelude before
-QUIC packets. Receivers need no matching generation policy, authentication
-decoder or replay state for the Prelude. Normal Morph UDP datagrams contain a
-12-byte Nonce followed by the masked QUIC packet. Interoperable receivers must
-silently discard these short datagrams without sending a response.
+Verify TLS registration and standby claim, including ACCEPTED, BUSY and
+rejection when Portal uses a different outlet. For QUIC, verify the exact
+stream 0 exchange and FINs on both sides. Check that a business stream
+arriving before the complete ACCEPTED reply cannot trigger target access,
+and that the wrong stream initiator closes the connection. See
+[Egress registration](egress.md#registration).
+
+Exercise TCP and UDP with different carrier choices on the two legs.
+Check that Portal waits for downstream READY, uses each leg's own UDP
+Flow IDs and framing, and preserves domain and source addresses in
+bridged datagrams. Closing the selected carrier must release its Flows
+while independent registrations stay available. See
+[UDP bridging](egress.md#udp-identity-and-bridging) and
+[registration ownership](egress.md#registration-ownership-and-lifetime).
 
 ## Validation and observation
 

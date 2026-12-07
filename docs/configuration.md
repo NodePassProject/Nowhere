@@ -13,6 +13,7 @@ Configure listeners, transport selection and a fixed exit with service URLs.
 - [Startup logs](#startup-logs)
 - [Parameter overview](#parameter-overview)
 - [Rate limits](#rate-limits)
+- [Morph settings](#morph-settings)
 - [Runtime environment](#runtime-environment)
 
 ## Role URLs
@@ -105,8 +106,8 @@ Optional parameters:
 |---|---|---|---|
 | `net` | `tcp` or `udp` | `tcp` | Client carrier: TLS or QUIC |
 | `morph` | `0` or `1` | `1` | Morph enable switch. Peers must agree. |
-| `grade` | `full` or `core` | `core` | [Masking grade](grade.md#configuration) for enabled Morph |
-| `cipher` | `chacha` or `aes` | `aes` | [Masking algorithm](cipher.md) for enabled Morph |
+| `grade` | `full` or `core` | `core` | [Masking grade](#morph-settings) |
+| `cipher` | `chacha` or `aes` | `aes` | [Masking algorithm](#morph-settings) |
 
 The `fingerprint` command uses the defaults above and additionally accepts
 `sni`. Match Portal's Morph switch and, when enabled, its Grade and Cipher.
@@ -133,8 +134,8 @@ Portal listens on `ENDPOINT` and uses one fixed `out` for all Flows.
 | `dial4` | IPv4 literal or `auto` | `auto` | IPv4 outbound source binding |
 | `dial6` | IPv6 literal or `auto` | `auto` | IPv6 outbound source binding; IPv4-mapped addresses are invalid |
 | `morph` | `0` or `1` | `1` | Morph enable switch. Peers must agree. |
-| `grade` | `full` or `core` | `core` | [Masking grade](grade.md#configuration) for enabled Morph |
-| `cipher` | `chacha` or `aes` | `aes` | [Masking algorithm](cipher.md) for enabled Morph |
+| `grade` | `full` or `core` | `core` | [Masking grade](#morph-settings) |
+| `cipher` | `chacha` or `aes` | `aes` | [Masking algorithm](#morph-settings) |
 | `rate` | `0..=2147483647` Mbps | `0` | Vector-to-Target upload limit; `0` disables it |
 | `etar` | `0..=2147483647` Mbps | `0` | Target-to-Vector download limit; `0` disables it |
 
@@ -150,8 +151,10 @@ source uses that address. A bind failure makes that source unavailable.
 Direct UDP setup succeeds with at least one bound family. Portal applies the
 dial policy to its outbound sockets, including connections to a SOCKS5 upstream.
 
-A SOCKS5 upstream must support UDP ASSOCIATE to carry UDP Flows. Failure to
-establish that association fails the affected Flow.
+A SOCKS5 outlet establishes one UDP association per Flow before READY.
+It prepends the three-byte zero SOCKS header on upload and strips it on
+download. Fragmented SOCKS UDP packets are discarded. The returned address
+keeps its original type, including a domain.
 
 ### SOCKS credentials
 
@@ -180,8 +183,8 @@ Vector connects to Portal over the carrier selected by `ENDPOINT`.
 | `sni` | ASCII DNS name, empty or `none` | Endpoint host | Verified server name; empty or `none` uses the host |
 | `pin` | 64 lowercase hexadecimal characters, empty or `none` | System CA and hostname verification | Exact certificate SHA-256; empty or `none` uses normal verification |
 | `morph` | `0` or `1` | `1` | Morph enable switch. Peers must agree. |
-| `grade` | `full` or `core` | `core` | [Masking grade](grade.md#configuration) for enabled Morph |
-| `cipher` | `chacha` or `aes` | `aes` | [Masking algorithm](cipher.md) for enabled Morph |
+| `grade` | `full` or `core` | `core` | [Masking grade](#morph-settings) |
+| `cipher` | `chacha` or `aes` | `aes` | [Masking algorithm](#morph-settings) |
 | `rate` | `0..=2147483647` Mbps | `0` | Vector-to-Target upload limit; `0` disables it |
 | `etar` | `0..=2147483647` Mbps | `0` | Target-to-Vector download limit; `0` disables it |
 
@@ -197,7 +200,9 @@ with a nonzero fragmentation field. Each association owns an ephemeral UDP
 socket tied to its TCP control connection and carries up to one active NW3
 UDP Flow. The requested UDP source address must be an unspecified IP or the
 TCP peer's IP. An association with no requested port uses the source port of
-its first accepted datagram.
+its first accepted datagram. The first valid packet opens the NW3 Flow. If
+that Flow ends while the SOCKS control connection stays open, the next valid
+packet can open another Flow.
 
 Without `USER:PASS@`, the listener accepts unauthenticated SOCKS5 clients. SOCKS5
 credentials and traffic on this application-to-Vector hop are not encrypted by
@@ -211,7 +216,9 @@ egress://KEY@ENDPOINT
 ```
 
 Egress connects to Portal over its selected TLS or QUIC carrier and provides
-target access. The `HOST:PORT` shorthand selects QUIC.
+target access. The `HOST:PORT` shorthand selects QUIC. See
+[Configure the peers](egress.md#configure-the-peers) for TLS and QUIC deployment
+commands.
 
 | Parameter | Accepted value | Default | Purpose |
 |---|---|---|---|
@@ -221,8 +228,8 @@ target access. The `HOST:PORT` shorthand selects QUIC.
 | `dial4` | IPv4 literal or `auto` | `auto` | IPv4 target source binding |
 | `dial6` | IPv6 literal or `auto` | `auto` | IPv6 target source binding; IPv4-mapped addresses are invalid |
 | `morph` | `0` or `1` | `1` | Morph enable switch. Peers must agree. |
-| `grade` | `full` or `core` | `core` | [Masking grade](grade.md#configuration) for enabled Morph |
-| `cipher` | `chacha` or `aes` | `aes` | [Masking algorithm](cipher.md) for enabled Morph |
+| `grade` | `full` or `core` | `core` | [Masking grade](#morph-settings) |
+| `cipher` | `chacha` or `aes` | `aes` | [Masking algorithm](#morph-settings) |
 | `rate` | `0..=2147483647` Mbps | `0` | Vector-to-Target upload limit; `0` disables it |
 | `etar` | `0..=2147483647` Mbps | `0` | Target-to-Vector download limit; `0` disables it |
 
@@ -270,6 +277,15 @@ payload. Values are decimal megabits per second. A value of `0` disables the
 corresponding limit. Each service applies its own limits. Carrier framing,
 SOCKS relay prefixes, encryption overhead and retransmissions are excluded.
 
+## Morph settings
+
+Nowhere defaults to `morph=1&grade=core&cipher=aes`. With Morph enabled,
+both peers must use the same Grade and Cipher. Full masks all transport
+bytes and Core masks selected ranges. Use `cipher=aes` for AES-128-CTR or
+`cipher=chacha` for ChaCha20-IETF. Set `morph=0` to disable masking.
+Nowhere validates Grade and Cipher even when Morph is disabled. See
+[Morph in NW3](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#morph).
+
 ## Runtime environment
 
 Set environment variables before starting the service. Byte sizes use integer
@@ -303,8 +319,8 @@ and Egress, including configurations that do not use TLS Egress registrations.
 | `NOW_SHUTDOWN_TIMEOUT` | `5s` | Bounded drain |
 | `NOW_RELOAD_INTERVAL` | `1h` | Minimum interval between supplied-certificate reload attempts |
 | `NOW_SERVICE_COOLDOWN` | `3s` | Egress reconnect and failed-seed backoff |
-| `NOW_EGRESS_TLS_POOL_MAX` | `128` | Maximum TLS Egress pending connections per process |
-| `NOW_PORTAL_TLS_IDLE_MAX` | `128` | Portal-wide TLS Egress pending capacity |
+| `NOW_EGRESS_TLS_POOL_MAX` | `128` | Maximum pending connections in the [TLS Hydra pool](egress.md#tls-hydra) per process |
+| `NOW_PORTAL_TLS_IDLE_MAX` | `128` | [Portal-wide TLS Egress pending capacity](egress.md#registration-ownership-and-lifetime), 1–1023 |
 | `NOW_TRANSPORT_MEMORY_PROFILE` | `throughput` | QUIC window profile |
 | `NOW_MORPH_TCP_PRELUDE` | `fade` | [Morph TCP Prelude policy](#tcp-morph-prelude): `fade`, `full8` or `low7` |
 | `NOW_MORPH_UDP_PRELUDE` | `fade` | [Morph UDP Prelude policy](#udp-morph-prelude): `fade`, `full8` or `low7` |
@@ -338,20 +354,18 @@ and TLS UDP tunnel close also use the instance value. Flow setup has a separate
   start of setup through READY, including DNS, connection acquisition, initial
   TLS/QUIC handshakes, reuse/lock and Stream-credit waits, AuthFrame and request
   writes, and result reads. Handshake stage limits also apply within that budget.
-  Portal-to-Egress setup keeps one budget for selection, claim, request and
-  result. Probe uses the same Vector setup operation; cleanup has its own budget.
-  QUIC Egress registration uses one `NOW_HANDSHAKE_TIMEOUT` after transport
-  connection, covering `open_bi`, AuthFrame write/finish and the complete reply.
+  Probe uses the same Vector setup operation with a separate cleanup budget.
+  Portal-to-Egress [Flow setup](egress.md#select-a-registered-connection) uses
+  one `NOW_FLOW_SETUP_TIMEOUT`. Egress uses one `NOW_HANDSHAKE_TIMEOUT` for its
+  [QUIC registration exchange](egress.md#quic-registration) after connecting.
   `NOW_TCP_READ_TIMEOUT` is a completion deadline for the remaining TCP direction
   after the other direction finishes normally (Half-Close). Traffic does not
   restart it; it is not a timeout on every TCP read.
 - **Idle Timeout:** `NOW_UDP_IDLE_TIMEOUT` controls UDP Flow activity and QUIC
   transport idle timeouts. It does not cap the total lifetime of an active
   Flow. Fully open TCP Flows have no read-idle timeout.
-- **Fixed TTL:** unused TLS Egress standby connections expire after a fixed
-  `120s`, independently at Portal and Egress. Activity does not renew this TTL;
-  claimed connections leave standby and follow normal Flow lifetime rules.
-  UDP fragment reassembly expires after `10s`.
+- **Fixed TTL:** unused [TLS Egress standbys](egress.md#registration-ownership-and-lifetime)
+  expire after `120s` on each peer. UDP fragment reassembly expires after `10s`.
 
 Setup deadlines end at READY; they do not limit established Flow lifetimes.
 
@@ -373,27 +387,33 @@ and do not represent total process memory.
 
 ### TCP Morph prelude
 
-Morph TCP emits an [Authenticated Prelude](prelude.md). After
-generating the base prelude, it replaces the last 32 bytes' low seven bits with
-masked authentication data; the first 32 bytes and all highest bits retain the
-selected policy.
+`NOW_MORPH_TCP_PRELUDE` selects the base generation policy for Vector,
+Egress and certificate inspection. Morph TCP uses that base to encode the
+authenticated Prelude. Portal accepts all three distributions through one
+decoder. See [Morph TCP Prelude](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#morph-tcp-prelude).
 
-`NOW_MORPH_TCP_PRELUDE` selects the base Prelude generation policy. The receiver
-consumes the 64-byte prelude independently of that policy; this setting is not
-negotiated and need not match the peer's generation policy.
+| Policy | Distribution of the 64 base bytes |
+|---|---|
+| `fade` (default) | Choose independent uniform offsets `A` in 8–12 and `B` in 16–32. Use printable ASCII at `[0,A)`, low7 at `[A,B)` and full8 at `[B,64)`. |
+| `full8` | Sample each byte uniformly from `0x00–0xff`. |
+| `low7` | Sample each byte uniformly from `0x00–0x7f`. |
 
-The [Morph TCP Prelude specification](prelude.md#morph-tcp-prelude) defines
-the three base generation policies, authentication encoding and acceptance.
-TCP Fade uses randomized ASCII/low7/full8 boundaries; authentication
-encoding preserves the base prefix and all highest bits.
+Printable ASCII is sampled uniformly from `0x20–0x7e`. All policies use a
+cryptographically secure random source. Authentication encoding preserves
+the first 32 bytes and the high bit of each tail byte.
 
 ### UDP Morph prelude
 
-`NOW_MORPH_UDP_PRELUDE` selects `fade` (default), `full8` or `low7` for the
-independent 12-byte Prelude sent once by each new Morph QUIC client socket.
-Vector and Egress share this behavior. UDP Fade uses fixed 2B ASCII + 8B low7 +
-2B full8 boundaries. See [Morph UDP Prelude](prelude.md#morph-udp-prelude) for
-exact distributions, nonblocking send semantics and receiver compatibility.
+`NOW_MORPH_UDP_PRELUDE` selects the generation policy for each new Morph QUIC
+client socket of Vector or Egress. The setting is local to the sender. See
+[Morph UDP envelope](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#morph-udp-envelope).
 
-Each policy is configured locally for the corresponding Morph client carrier.
-Certificate inspection uses the TCP Prelude policy.
+| Policy | Distribution of the 12 bytes |
+|---|---|
+| `fade` (default) | 2 printable ASCII bytes, 8 low7 bytes and 2 full8 bytes |
+| `full8` | 12 full8 bytes |
+| `low7` | 12 low7 bytes |
+
+On `WouldBlock`, Nowhere retries the same pending Prelude bytes. A successful
+submission consumes the Prelude even if the QUIC datagram must be retried.
+Other Prelude send errors propagate through the QUIC socket.

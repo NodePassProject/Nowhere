@@ -103,11 +103,11 @@ When wire bytes change, update the specification, vectors and codec tests togeth
 | Wire contract | KDF/Auth/Morph vectors, FlowStart, Target, SetupResult and addressed DATAGRAM bytes; reserved bits and truncated inputs |
 | Authenticated TCP Prelude | Fixed Tag/tail, every bootstrap bit, policy/high-bit preservation, shared Counter exhaustion/cancellation, FIFO/window reference model, concurrent commit, strict Tag/Counter rejection, unauthenticated Prelude rejection and unbound ClientHello behavior |
 | UDP Prelude | Generation policies, one send per socket, retry and silent short-datagram discard |
-| [Core Morph](grade.md) | TLS Record classification, partial writes, absolute offsets and exhaustion, QUIC masking intervals and UDP segment boundaries |
+| [Core Morph](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#morph-grades) | TLS Record classification, partial writes, absolute offsets and exhaustion, QUIC masking intervals and UDP segment boundaries |
 | Authentication | ALPN, role and transport mismatch; fresh/resumed replay; pre-authentication admission, zero linger through Vector AuthFrame validation and post-authentication windows |
 | Forwarding | TLS/QUIC × direct/SOCKS5/Egress × TCP/UDP, IPv4/IPv6, Morph, multi-target Associations and concurrent Vectors |
 | Lifetime | Half-close, handshake/authentication/registration cancellation, setup deadlines/cancellation, idle timeout, UDP control FIN/reset/stop, late DATAGRAMs and bounded drain |
-| Egress | Mixed-carrier FIFO, ACCEPTED/BUSY, offline waiting, Hydra growth and decay, TTL, claim races, reconnect and cleanup |
+| [Egress](egress.md#validation) | Mixed-carrier FIFO, ACCEPTED/BUSY, offline waiting, Hydra growth and decay, TTL, claim races, reconnect and cleanup |
 | Configuration | Role-specific endpoint carrier counts and families, URL parsing, conflicts, effective configuration and explicit bind failure |
 | Telemetry | Known-byte counters, ownership counts, passive snapshots, ignored input, EOF and write timeout cleanup |
 | IPC | Frame/client limits, permissions, identity/incarnation checks, PID reuse and namespace isolation |

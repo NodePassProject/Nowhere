@@ -1,9 +1,8 @@
 # Egress Extension
 
-Egress is a Nowhere-specific extension to [Nowhere Protocol (NW3)](protocol.md),
-not part of NW3 Core. A Portal with `out=egress` shares one logical output among
-all Egress connections authenticated with its Shared Key. Vector uses the Core
-protocol and does not know about Egress registration.
+Egress adds registered remote exits to [NW3](protocol.md). A Portal with
+`out=egress` uses those connections to reach targets from the Egress hosts.
+Vector uses the same NW3 Requests and payload formats for every Portal outlet.
 
 ## Contents
 
@@ -21,7 +20,7 @@ protocol and does not know about Egress registration.
 
 ## Roles and connections
 
-Arrows show connection establishment; traffic is bidirectional:
+The arrows show connection initiation. Traffic flows in both directions.
 
 ```text
                TLS / QUIC                   TLS / QUIC
@@ -36,15 +35,17 @@ Arrows show connection establishment; traffic is bidirectional:
                                                           +----------+
 ```
 
-Each Egress is a transport client and Portal is the server. Multiple Egress
-instances may independently connect over TLS or QUIC. Portal initiates each
-business Flow; Egress resolves and dials the target. There is no discovery,
-coordination or instance identifier between Egress processes.
+Both Vector and Egress are transport clients of Portal. Vector initiates each
+Flow on its leg. Portal initiates the corresponding Flow on the Egress leg,
+and Egress opens the target connection or UDP outlet. Multiple Egress
+instances register independently. Portal selects an Egress connection per
+Flow, so the two legs may use different carriers.
 
 ## Configure the peers
 
-Use the same Shared Key on Portal, Vector and Egress. Portal needs a listener for
-each Egress carrier in use:
+Use the same Shared Key on Portal, Vector and Egress. Expose a Portal listener
+for each carrier in use. The following example runs one Portal and two
+Egress instances, one over each carrier.
 
 ```sh
 nowhere "portal://KEY@*/tcp:2000/udp:2001?out=egress"
@@ -52,191 +53,261 @@ nowhere "egress://KEY@relay.example/tcp:2000?pin=TRUSTED_SHA256"
 nowhere "egress://KEY@relay.example/udp:2001?pin=TRUSTED_SHA256"
 ```
 
-Each Egress URL selects one carrier. `HOST:PORT` selects QUIC by default.
-Portal's `out=egress` conflicts with explicit `dial`, `dial4` and `dial6`;
-Egress applies those options only to targets. Certificate trust, address family,
-Morph and other options are described in [Configuration](configuration.md).
+Use Portal's verified certificate fingerprint for `TRUSTED_SHA256`. A
+CA-issued certificate with a matching server name can use normal certificate
+verification. Egress needs outbound access to Portal and to its targets.
+
+Each Egress URL selects one carrier. The `HOST:PORT` shorthand selects QUIC.
+Portal's `out=egress` conflicts with explicit `dial`, `dial4` and `dial6`.
+On Egress, these options control target sockets and eligible target addresses.
+See [Egress URL options](configuration.md#egress-url) and
+[certificate trust](security.md#certificate-trust).
 
 ## Authentication
 
-Both carriers use TLS 1.3, ALPN `nw3`, certificate verification, disabled
-0-RTT and the same Shared Key and Egress role-key derivation:
+Egress uses the NW3 carrier requirements and exporter. Derive the Egress
+role key from the same `auth_root` used for Vector authentication.
 
 ```text
-salt       = SHA256("nowhere/nw3/auth-root")
-root       = HMAC-SHA256(salt, shared_key)
-egress_key = HMAC-SHA256(root, "egress-authentication" || 0x01)
-exporter   = TLS-Exporter("EXPORTER-Nowhere-nw3-Auth", empty_context, 32)
-transport  = 0x01 for TLS/TCP; 0x02 for QUIC
-AuthFrame  = HMAC-SHA256(egress_key, transport || exporter)[0..16]
+egress_key = HMAC-SHA256(auth_root, "egress-authentication" || 0x01)
+AuthFrame  = HMAC-SHA256(egress_key, transport || exporter)[0..16)
 ```
 
-Portal compares the connection-bound tags against the Vector and Egress role
-keys in constant time. Tags cannot be replayed on another connection or carrier.
-The same Shared Key derives both authorities; role separation does not provide
-independent credentials. Registration is permitted only for `out=egress`.
+The transport discriminator is `01` for TLS/TCP and `02` for QUIC. Use the
+label, exporter context and Shared Key encoding defined by
+[NW3 authentication](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#authentication).
+
+Portal compares both role tags in constant time. An AuthFrame must match
+exactly one role, and Egress registration requires `out=egress`. One Shared
+Key authorizes both roles. See [Shared Key authority](security.md#shared-key-authority).
 
 ## Registration
 
-RegistrationResult is one byte: `00` ACCEPTED or `01` BUSY. Invalid
-authentication or disallowed Egress policy closes the connection without an
-application result. Egress waits for ACCEPTED before processing Flow requests.
+RegistrationResult is a single byte. Egress begins processing business
+Requests after ACCEPTED.
 
-For TLS, authentication, registration and the sole Flow share the connection:
+| Byte | Result | Meaning |
+| --- | --- | --- |
+| `00` | ACCEPTED | Portal accepts the registration |
+| `01` | BUSY | Portal's pending TLS registration capacity is full |
+
+Invalid authentication or a disallowed Egress role closes the connection
+without a RegistrationResult. BUSY, an unknown value, a missing result or
+a timeout ends the registration attempt.
+
+### TLS registration
+
+Egress writes AuthFrame and waits for RegistrationResult on the same TLS
+connection. After ACCEPTED, the connection stays in standby until Portal
+claims it for one Flow or it closes. Portal ends the connection after BUSY.
 
 ```text
-Egress → Portal: AuthFrame
-Egress ← Portal: ACCEPTED or BUSY
-Egress ← Portal: Request
-Egress → Portal: SetupResult
-Egress ↔ Portal: TCP payload or UoT datagrams after READY
+Egress                                                       Portal
+   |                                                            |
+   |---- AuthFrame -------------------------------------------->|
+   |<--- RegistrationResult ------------------------------------|
+   |                   Standby after ACCEPTED                   |
+   |<--- Request on the selected TLS connection ----------------|
+   |---- SetupResult ------------------------------------------>|
+   |<=== TCP bytes or UoT after READY =========================>|
+   |                                                            |
 ```
 
-For QUIC, registration uses client bidirectional Stream 0 and the reply is
-followed by FIN. The AuthFrame is followed by FIN, with no Flow bytes on that
-Stream. Portal then initiates each business bidirectional Stream, starting with
-Stream 1. Client-initiated Egress business Streams are role-direction violations.
-Unauthenticated DATAGRAMs and DATAGRAMs received while awaiting registration are
-discarded.
+### QUIC registration
 
-Portal caps the aggregate number of pending TLS registrations with
-`NOW_PORTAL_TLS_IDLE_MAX` (default 128, range 1–1023). Connections
-being accepted count toward that cap. Full capacity returns BUSY. All accepted
-connections also hold a shared connection permit until they close;
-claiming a TLS connection releases only its pending-registration allowance.
+Egress sends AuthFrame on client-initiated bidirectional stream 0 and
+finishes its write direction. Portal requires FIN directly after AuthFrame.
+Portal writes ACCEPTED on that stream and finishes its write direction.
+Egress reads the result byte and requires FIN directly after it. This
+exchange creates a registration without a business Flow or UDP route.
+
+Portal then uses server-initiated bidirectional business streams, starting
+with stream 1. An Egress-initiated business stream violates the role direction
+and closes the connection. The peers discard DATAGRAMs while registration is
+pending. Egress bounds stream 0 acquisition, AuthFrame transmission and the
+complete response with one registration deadline. See
+[Timeout semantics](configuration.md#timeout-semantics).
+
+```text
+Egress                                                       Portal
+   |                                                            |
+   |---- Stream 0: AuthFrame + FIN ---------------------------->|
+   |<--- Stream 0: ACCEPTED + FIN ------------------------------|
+   |<--- Stream 1: Request -------------------------------------|
+   |---- Stream 1: SetupResult -------------------------------->|
+   |<=== TCP bytes or UDP DATAGRAMs after READY ===============>|
+   |                                                            |
+```
 
 ## Business flows
 
-Portal keeps one FIFO of registered connections across all Egress instances and
-both carriers. Claiming a QUIC connection immediately puts it back at the tail;
-it can carry multiple simultaneous Flows. Claiming a TLS connection permanently
-removes it; that connection carries exactly one Flow. Closed and expired entries
-are discarded. FIFO does not promise fairness, carrier priority, weight or a
-particular traffic split.
+Portal chooses a registered connection and sends the NW3 Request. Egress
+establishes the requested TCP target or prepares a UDP outlet and returns
+SetupResult. Portal waits for Egress READY before confirming READY to Vector.
+The legs use the shared NW3 [Flow setup](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#flow-setup),
+[TCP forwarding](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#tcp-forwarding) and
+[UDP forwarding](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#udp-forwarding) rules.
 
-For example, starting with four registered connections (head on the left):
+### Select a registered connection
+
+Nowhere's Portal uses one FIFO across all registered Egress instances and
+both carriers. It skips expired, closed or draining entries when selecting
+a connection. A claimed TLS standby leaves the FIFO and serves one Flow.
+A selected QUIC connection returns to the tail immediately and can carry
+concurrent Flows on separate business streams.
 
 ```text
+Registered connections (head at left)
    +----------+   +----------+   +----------+   +----------+
    | QUIC A   |-->| TLS B    |-->| QUIC C   |-->| TLS D    |
    +----------+   +----------+   +----------+   +----------+
 
-Claim QUIC A: it returns to the tail and can carry a Flow.
-
+After selecting QUIC A
    +----------+   +----------+   +----------+   +----------+
    | TLS B    |-->| QUIC C   |-->| TLS D    |-->| QUIC A   |
    +----------+   +----------+   +----------+   +----------+
 
-Claim TLS B: it leaves the FIFO and carries one Flow.
-
+After claiming TLS B
    +----------+   +----------+   +----------+
    | QUIC C   |-->| TLS D    |-->| QUIC A   |
    +----------+   +----------+   +----------+
 ```
 
-These labels identify connections in the example, not protocol instance IDs.
+A, B, C and D identify connections in this example. The queue orders
+connection selection. Throughput and target reachability depend on the
+selected connection and exit.
 
-When no connection is available, Flow setup waits for registration within the
-`NOW_FLOW_SETUP_TIMEOUT` operation budget. Selection, claim, request writing and
-result reading share that budget. Portal binds the Flow to the selected
-connection. A setup or transport failure ends that Flow. Datagram-level
-delivery failures at the UDP outlet drop the affected datagram.
-
-For either carrier, TCP Request, SetupResult and TCP half-close follow Core.
-The [UDP Socket Extension](udp-socket.md) defines the UDP Request and addressed
-datagram body. TLS carries those datagrams in UoT and QUIC uses business Streams
-and DATAGRAMs. Invalid requests and resource or setup failures affect the
-selected Flow.
+If the queue is empty, Portal waits for a registration. Waiting, claiming
+the connection, opening a stream where applicable, writing the Request and
+reading SetupResult share the `NOW_FLOW_SETUP_TIMEOUT` budget. Once selected,
+the connection owns the Flow. Failure on that connection ends the attempt,
+including when another connection becomes available.
 
 ## UDP identity and bridging
 
-A QUIC Egress business Stream is server-initiated. Its connection-local UDP
-Flow ID follows the Core formula `(quic_stream_id >> 2) + 1`, with the range
-`1..=2^30-1`; the last usable server-initiated raw ID is `4294967289`.
-The authentication Stream creates no UDP route. Exhaustion stops admission,
-drains within the configured shutdown deadline, closes and reconnects.
+Use the [NW3 UDP Flow ID formula](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#quic-udp-control-stream)
+with bit 0 of the raw QUIC stream ID set to 1 for the Portal initiator.
+Stream 1 maps to Flow ID 1 if it carries a UDP Request. The last usable
+raw server stream ID is `4294967289`. Registration stream 0 has no UDP
+route. On exhaustion, the peers stop admitting new Flows, drain within a
+bounded deadline and close the connection. Egress establishes a fresh
+registration.
 
-Each bridge leg independently handles UDP framing, routing, reassembly and MTU;
-IDs do not identify a Flow across connections. FIN, reset, STOP_SENDING, idle
-expiry and connection loss reclaim the Flow without relying on CLOSE DATAGRAM.
+Portal bridges complete `Address || Payload` bodies. Each leg uses its own
+framing, Flow ID, reassembly state and DATAGRAM size limit. The body can
+carry a domain for Egress to resolve. Egress returns the source address
+reported by its outlet. Target delivery errors can drop an individual
+datagram while the UDP Flow stays active.
+
+Closing either UDP tunnel ends the dependent bridge. QUIC control-stream
+FIN, reset, STOP_SENDING, idle expiry and connection loss release the Flow
+and its reassembly state even if a CLOSE DATAGRAM is lost.
 
 ## Registration ownership and lifetime
 
-A registration owns its connection and cancellation state. TLS standby is
-claimed at most once; QUIC registration cleanup removes only the actual
-connection's queue entry. Each Flow owns its selected handles and cannot be
-recovered by a later registration. Portal shutdown cancels waiters and closes
-owned resources. QUIC uses keepalive and idle timeouts.
-
-After a claim, the connection's carrier determines its ownership:
+TLS standby is claimed once. A QUIC registration remains available until
+its connection closes or starts draining. Cleanup removes the entry for
+that registration. Independent registrations continue to serve new Flows.
 
 ```text
-                 +---------------------------+
-                 |  Portal FIFO: QUIC + TLS  |
-                 +-------------+-------------+
-                               | claim
-                +--------------+--------------+
-                |                             |
-                v                             v
-        +---------------+             +---------------+
-        | QUIC carrier  |             |  TLS standby  |
-        +-------+-------+             +-------+-------+
-                |                             |
-         +------+--------+                    v
-         |               |            +---------------+
-         v               v            |   one Flow    |
-  +-------------+ +-------------+     +-------+-------+
-  |  FIFO tail  | | open Stream |             |
-  +-------------+ +-------------+             v
+                  +-----------------------+
+                  | Portal FIFO           |
+                  +-----------+-----------+
+                              | claim
+              +---------------+---------------+
+              |                               |
+              v                               v
+      +---------------+               +---------------+
+      | QUIC carrier  |               | TLS standby   |
+      +-------+-------+               +-------+-------+
+              |                               |
+      +-------+--------+                      v
+      |                |              +---------------+
+      v                v              | One Flow      |
++-----------+  +---------------+      +-------+-------+
+| FIFO tail |  | Open stream   |              |
++-----------+  +---------------+              v
                                       +---------------+
-                                      |    closed     |
+                                      | Closed        |
                                       +---------------+
 ```
 
-Portal and Egress independently expire idle TLS standby connections after
-120 seconds. On Portal, the timer ends when the connection is claimed; on
-Egress, it ends when a FlowStart is received. An active Flow is not subject to
-this standby TTL. A claim racing expiration may fail directly.
+`NOW_PORTAL_TLS_IDLE_MAX` limits pending TLS registrations across all Egress
+instances. The pending slot covers registrations being accepted and connections
+in standby. A full pool returns BUSY. Claiming a standby releases that slot.
+Its connection permit remains held until the Flow releases the carrier.
 
-Egress enables kernel TCP keepalive on its TLS connections to Portal before
-the handshake, with a 15-second idle time and a 15-second probe interval.
-The probe count uses the system default. Keepalive remains enabled through
-standby and active Flows; it does not extend the standby TTL.
+Both Portal and Egress expire unused TLS standbys after 120 seconds. Portal
+ends its standby timer on claim. Egress ends its timer when it receives
+FlowStart. A claim racing expiration can fail. Once active, the connection
+follows the normal Flow lifetime.
+
+Egress configures kernel TCP keepalive before the TLS handshake with a
+15-second idle time, a 15-second probe interval and the system probe count.
+Keepalive remains active through standby and forwarding. The standby
+deadline stays fixed.
+
+Both peers configure a 15-second QUIC keepalive interval and a transport
+idle limit from `NOW_UDP_IDLE_TIMEOUT`. When a QUIC connection ends, Egress
+waits `NOW_SERVICE_COOLDOWN` before connecting and registering again.
+Connection loss ends every Flow that uses that connection. Shutdown cancels
+registration waits and bounds the drain of owned resources. See
+[Capacity and shutdown](operations.md#manage-capacity-and-shutdown).
 
 ## TLS Hydra
 
-Each TLS Egress has one supervisor and starts with one standby seed. Its budget
-counts connections being established, registering and waiting for a Flow; active
-Flows do not count. `NOW_EGRESS_TLS_POOL_MAX` sets the per-process maximum,
-default 128 and minimum 1.
+One supervisor per TLS Egress keeps a pending pool. The pool counts connections
+being established, registering and waiting in standby. A connection leaves
+the pool once it receives FlowStart.
 
-On receiving FlowStart the connection leaves the standby budget, and the
-supervisor starts up to two replacements without exceeding the maximum.
-Failures, disconnects and expiry do not cause growth. If the budget reaches
-zero, the supervisor restores one seed; failed seed attempts use
-`NOW_SERVICE_COOLDOWN` (default `3s`). Unused surplus naturally expires, so the
-pool returns to the seed without a separate maintenance protocol.
+| Event | Pending pool action |
+| --- | --- |
+| Start | Open one seed connection |
+| FlowStart | Start up to two replacements, within `NOW_EGRESS_TLS_POOL_MAX` |
+| Standby expires | Restore one seed if the pool is empty |
+| Connection attempt fails | Restore one seed after `NOW_SERVICE_COOLDOWN` if the pool is empty |
+
+Surplus standbys expire on their individual deadlines, so an idle pool
+returns to one seed. Active Flows use the connections that Portal claimed.
+See [Runtime environment](configuration.md#runtime-environment) for pool
+capacity and cooldown defaults.
 
 ## Morph
 
-TLS Egress uses the same authenticated TCP Prelude, replay protection and
-continuous TCP Morph transform as TLS Vector connections. QUIC Egress uses the
-UDP Morph transform; directional keys follow transport roles even
-though Portal initiates business Streams. Portal and Egress must agree on the
-Shared Key and Morph enable setting. With Morph enabled, they use the same
-[Grade](grade.md) and [Cipher](cipher.md).
+Egress uses the transport client's send and receive keys, even for Flows
+initiated by Portal. TLS Egress uses the authenticated TCP Prelude, Nonce and
+continuous mask. QUIC Egress sends a UDP Prelude per new client socket and
+applies Morph to each QUIC datagram. Peers match the Morph enable setting and,
+when enabled, the Grade and Cipher. See [NW3 Morph](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#morph)
+and [Morph settings](configuration.md#morph-settings).
 
 ## Observe registration
 
-Registration ownership is internal. IPC reports TCP/UDP traffic and active
-business Flows; standby connections are not active Flows. Diagnostic stderr
-reports connection, registration and target failures. `nowhere probe` checks
-real target setup through the configured output. See [Operations](operations.md)
+Use stderr to diagnose transport, registration and target errors. A TLS BUSY
+response indicates that Portal's pending registration allowance is full.
+An idle standby contributes no active business Flow to telemetry. Running
+processes report their own status and counters.
+
+Use Probe against Portal to exercise a TCP setup through the selected exit.
+
+```sh
+nowhere probe "vector://KEY@relay.example/udp:2001?pin=TRUSTED_SHA256" "example.com:443"
+```
+
+Probe reports `OK` when the selected Egress reaches READY and cleanup
+completes. A `CLEANUP_FAILED` result means setup reached READY and cleanup
+failed. See [Target setup diagnostics](operations.md#diagnose-target-setup)
 and [Telemetry](telemetry.md).
 
 ## Validation
 
-The [authentication fixtures](../src/tests/protocol/vectors.json) include role
-keys and tags for both carriers. Tests cover mixed carriers, multiple instances,
-FIFO and QUIC rotation, TLS single-claim ownership, capacity, TTL, Hydra growth
-and decay, failure cleanup, Morph and TCP/UDP forwarding. See [Testing](testing.md).
+| Area | Cases |
+| --- | --- |
+| Authentication and registration | Both carrier tags, role rejection, ACCEPTED and TLS BUSY, QUIC FIN and registration deadline |
+| Selection and ownership | Mixed-carrier FIFO, TLS single claim, QUIC rotation, expiration races and cleanup |
+| TLS Hydra | Pending cap, demand growth, standby expiry, decay to one seed and cooldown |
+| Forwarding and teardown | Reverse open, TCP half-close, addressed UDP bridging, lost carriers and unrelated Flow isolation |
+| Morph | Prelude and role-relative masks on both carriers |
+
+See [Interoperability](interoperability.md#egress) for peer checks and
+[Testing](testing.md#regression-requirements) for Rust regression coverage.

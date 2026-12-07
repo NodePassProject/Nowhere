@@ -8,6 +8,7 @@ Inspect service state, diagnose setup and manage the lifetime of running instanc
 - [Diagnose target setup](#diagnose-target-setup)
 - [Check deployment settings](#check-deployment-settings)
 - [Monitor Egress](#monitor-egress)
+- [Direct UDP delivery](#direct-udp-delivery)
 - [Understand failure boundaries](#understand-failure-boundaries)
 - [Manage capacity and shutdown](#manage-capacity-and-shutdown)
 
@@ -62,8 +63,8 @@ nowhere fingerprint "nowhere://KEY@relay.example:2000"
 
 Match Portal's Morph settings. Use `morph=0` if Portal disables Morph.
 With Morph enabled, specify non-default values such as `grade=full` or
-`cipher=chacha` to match Portal's [Grade](grade.md#configuration) and
-[Cipher](cipher.md). The `#NAME` fragment and an `sni` DNS name are
+`cipher=chacha` to match Portal's [Morph settings](configuration.md#morph-settings).
+The `#NAME` fragment and an `sni` DNS name are
 optional. Inspection uses TCP/TLS even with `net=udp`, so the shared
 host and port must expose TLS. Compare the result through a trusted channel
 before configuring a pin. See [Security](security.md#certificate-trust).
@@ -86,17 +87,30 @@ See [Configuration](configuration.md#startup-logs) for startup output and
 
 ## Monitor Egress
 
-Portal's `out` is fixed for its lifetime. `out=egress` accepts registrations
-on enabled TLS and QUIC listeners and cannot specify `dial`, `dial4` or `dial6`.
-New Flows wait within their setup timeout while Egress is offline. Multiple
-instances can register; TLS registrations receive BUSY when the Portal-wide
-pending limit is full.
+Read `nowhere status` on the Egress host to check process presence and active
+Flows. Check stderr on Portal and Egress for registration or target errors.
+Confirm target access with Probe through Portal. See
+[Egress diagnostics](egress.md#observe-registration) for the command and
+[Egress lifetimes](egress.md#registration-ownership-and-lifetime) for standby
+and disconnect behavior.
 
-Registration ownership remains internal to forwarding. An idle registered
-Egress has no business Flow. Diagnostic stderr reports registration, reconnection
-and target failures. Use `nowhere probe` to test a real target setup; process
-`running` means the process is alive, not that every target is reachable.
-See [Egress](egress.md).
+## Direct UDP delivery
+
+A Direct outlet on Portal or Egress opens one unconnected UDP socket per
+available address family before returning READY. The dial policy controls
+source binding and eligible DNS candidates. IP destinations use their
+supplied address. Domain destinations are resolved at the outlet on demand.
+
+Each Flow caches up to 64 domain and port mappings, allocated on demand.
+The outlet inserts a mapping after a socket accepts the complete datagram.
+Domain matching is ASCII case-insensitive. A hit makes the entry most
+recently used, and a successful insertion at capacity evicts the least
+recently used entry. The cache lives until Flow closure and uses no TTL.
+
+A send error or timeout for a cached endpoint drops the datagram and retains
+the mapping. If the socket family has permanently failed, the outlet
+discards that mapping on use and resolves again for the remaining family.
+`NOW_UDP_DIAL_TIMEOUT` bounds each Direct send, including lookup.
 
 ## Understand failure boundaries
 
