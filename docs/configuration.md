@@ -84,21 +84,22 @@ diagnostic on stderr. Explicit families and concrete binds fail on errors. See
 
 ## Share links
 
-Share links use a compact host and port:
+Share links use a host and port:
 
 ```text
-nowhere://KEY@HOST:PORT
-nowhere://KEY@HOST:PORT?net=udp#NAME
-nowhere://KEY@HOST:PORT?grade=full&cipher=chacha#NAME
+nowhere://KEY@HOST:PORT?net=tcp&morph=1&grade=core&cipher=aes#NAME
+nowhere://KEY@HOST:PORT?net=udp&morph=0#NAME
 ```
 
 Share links do not accept carrier paths. Use a concrete DNS name, IPv4 address
 or bracketed IPv6 address. A display name as `#NAME` is recommended.
 Percent-encode spaces and reserved characters in names.
 
-Omit parameters that use their defaults. Leave out the `?` when there are
-no query parameters. With Morph disabled, share links need only `morph=0`
-and the carrier if it differs from the default.
+Generated share links always include `net` and `morph`.
+When Morph is enabled, include both `grade` and `cipher`.
+When Morph is disabled, omit both.
+
+On input, omitted parameters use their defaults.
 
 Optional parameters:
 
