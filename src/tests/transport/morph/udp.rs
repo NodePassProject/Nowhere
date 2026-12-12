@@ -69,6 +69,7 @@ struct FakeUdpSocket {
     attempts: StdMutex<Vec<Vec<u8>>>,
     receive: StdMutex<VecDeque<(Vec<u8>, RecvMeta)>>,
     receive_lengths: StdMutex<Vec<usize>>,
+    max_receive_segments: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -141,20 +142,20 @@ impl AsyncUdpSocket for FakeUdpSocket {
     }
 
     fn max_receive_segments(&self) -> usize {
-        2
+        self.max_receive_segments.unwrap_or(2)
     }
 }
 
-#[tokio::test]
-async fn udp_preserves_gso_datagram_boundaries() {
+#[test]
+fn udp_preserves_gso_datagram_boundaries() {
     for cipher in [MorphCipher::ChaCha, MorphCipher::Aes] {
         for grade in [MorphGrade::Full, MorphGrade::Core] {
-            assert_gso_datagram_boundaries(cipher, grade).await;
+            assert_gso_datagram_boundaries(cipher, grade);
         }
     }
 }
 
-async fn assert_gso_datagram_boundaries(cipher: MorphCipher, grade: MorphGrade) {
+fn assert_gso_datagram_boundaries(cipher: MorphCipher, grade: MorphGrade) {
     let key = MorphKeys::derive(b"shared").udp_c2s;
     let raw = Arc::new(FakeUdpSocket::default());
     let socket = MorphUdpSocket {
@@ -169,7 +170,7 @@ async fn assert_gso_datagram_boundaries(cipher: MorphCipher, grade: MorphGrade) 
     };
     let stride = 60;
     let wire_stride = stride + NONCE_LEN;
-    for len in [stride * 2, stride + 42, stride + 41] {
+    for len in [stride * 2, stride + 42, stride + 41, stride + 1] {
         let mut plain = vec![0x45; len];
         plain[stride] = 0xc0;
         socket
@@ -203,14 +204,114 @@ async fn assert_gso_datagram_boundaries(cipher: MorphCipher, grade: MorphGrade) 
         let mut output = [0xa7; 120];
         let mut bufs = [IoSliceMut::new(&mut output)];
         let mut meta = [RecvMeta::default()];
-        let count = poll_fn(|cx| socket.poll_recv(cx, &mut bufs, &mut meta))
-            .await
-            .unwrap();
-        assert_eq!(count, 1);
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        assert!(matches!(
+            socket.poll_recv(&mut cx, &mut bufs, &mut meta),
+            Poll::Ready(Ok(1))
+        ));
         assert_eq!(&output[..plain.len()], plain);
         assert!(output[plain.len()..].iter().all(|byte| *byte == 0xa7));
         assert_eq!(meta[0].len, plain.len());
         assert_eq!(meta[0].stride, stride);
+    }
+}
+
+#[test]
+fn udp_keeps_gro_datagrams_before_an_invalid_wire_tail() {
+    let key = MorphKeys::derive(b"shared").udp_c2s;
+    let addr = "127.0.0.2:2345".parse().unwrap();
+    let ecn = Some(quinn::udp::EcnCodepoint::Ect0);
+    let dst_ip = Some("127.0.0.9".parse().unwrap());
+    let stride = 60;
+    let waker = std::task::Waker::noop();
+    let mut cx = Context::from_waker(waker);
+
+    for cipher in [MorphCipher::ChaCha, MorphCipher::Aes] {
+        for grade in [MorphGrade::Full, MorphGrade::Core] {
+            for role in [UdpRole::Client, UdpRole::Server] {
+                let raw = Arc::new(FakeUdpSocket {
+                    max_receive_segments: Some(3),
+                    ..FakeUdpSocket::default()
+                });
+                let socket = MorphUdpSocket {
+                    inner: raw.clone(),
+                    cipher,
+                    grade,
+                    tx_key: key,
+                    rx_key: key,
+                    role,
+                    send: Mutex::new(UdpSendState::from_seed([1; 32])),
+                    receive: Mutex::new(UdpReceiveState::new()),
+                };
+                for segments in [1, 2] {
+                    let plain = [vec![0x41; stride], vec![0x42; stride]].concat();
+                    let plain = &plain[..segments * stride];
+                    socket
+                        .try_send(&Transmit {
+                            destination: addr,
+                            ecn: None,
+                            contents: plain,
+                            segment_size: Some(stride),
+                            src_ip: None,
+                        })
+                        .unwrap();
+                    let (wire, wire_stride) = raw.sent.lock().unwrap().pop().unwrap();
+                    for tail_len in 1..=NONCE_LEN {
+                        let mut datagrams = wire.clone();
+                        datagrams.resize(wire.len() + tail_len, 0xff);
+                        raw.receive.lock().unwrap().push_back((
+                            datagrams,
+                            RecvMeta {
+                                addr,
+                                len: wire.len() + tail_len,
+                                stride: wire_stride.unwrap(),
+                                ecn,
+                                dst_ip,
+                            },
+                        ));
+                        let mut output = vec![0; plain.len()];
+                        let mut bufs = [IoSliceMut::new(&mut output)];
+                        let mut meta = [RecvMeta::default()];
+                        assert!(
+                            matches!(
+                                socket.poll_recv(&mut cx, &mut bufs, &mut meta),
+                                Poll::Ready(Ok(1))
+                            ),
+                            "GRO tail of {tail_len} bytes after {segments} datagrams"
+                        );
+                        assert_eq!(output, plain);
+                        assert_eq!(meta[0].len, plain.len());
+                        assert_eq!(meta[0].stride, stride);
+                        assert_eq!(meta[0].addr, addr);
+                        assert_eq!(meta[0].ecn, ecn);
+                        assert_eq!(meta[0].dst_ip, dst_ip);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn udp_discards_standalone_datagrams_without_a_payload() {
+    let raw = Arc::new(FakeUdpSocket::default());
+    let socket = filter_socket(raw.clone(), UdpRole::Server);
+    let waker = std::task::Waker::noop();
+    let mut cx = Context::from_waker(waker);
+    for len in 0..=NONCE_LEN {
+        raw.receive.lock().unwrap().push_back((
+            vec![0xff; len],
+            RecvMeta {
+                len,
+                stride: len,
+                ..RecvMeta::default()
+            },
+        ));
+        let mut output = [0xa7; 1];
+        let mut bufs = [IoSliceMut::new(&mut output)];
+        let mut meta = [RecvMeta::default()];
+        assert!(socket.poll_recv(&mut cx, &mut bufs, &mut meta).is_pending());
+        assert_eq!(output, [0xa7]);
     }
 }
 
@@ -510,9 +611,12 @@ async fn server_filters_each_gro_segment_and_preserves_metadata_and_short_tails(
     }
 }
 
-#[tokio::test]
-async fn server_compacts_receive_batches_and_wakes_after_discarding_all_segments() {
-    let raw = Arc::new(FakeUdpSocket::default());
+#[test]
+fn server_compacts_receive_batches_and_wakes_after_discarding_all_segments() {
+    let raw = Arc::new(FakeUdpSocket {
+        max_receive_segments: Some(3),
+        ..FakeUdpSocket::default()
+    });
     let socket = filter_socket(raw.clone(), UdpRole::Server);
     let rejected = [0xc0, 0xff, 0xff, 0xff, 0xff];
     queue_segments(&raw, &rejected.repeat(2), 5, "127.0.0.2:2");
@@ -523,18 +627,34 @@ async fn server_compacts_receive_batches_and_wakes_after_discarding_all_segments
     let wakes = Arc::new(TestWake(std::sync::atomic::AtomicUsize::new(0)));
     let waker = std::task::Waker::from(wakes.clone());
     let mut cx = Context::from_waker(&waker);
-    assert!(socket.poll_recv(&mut cx, &mut bufs, &mut meta).is_pending());
-    assert_eq!(wakes.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+    let batches = bufs.len().div_ceil(quinn::udp::BATCH_SIZE);
+    for _ in 0..batches {
+        assert!(socket.poll_recv(&mut cx, &mut bufs, &mut meta).is_pending());
+    }
+    assert_eq!(wakes.0.load(std::sync::atomic::Ordering::Relaxed), batches);
     queue_segments(&raw, &rejected, 5, "127.0.0.2:2");
-    queue_segments(&raw, b"valid", 5, "127.0.0.3:3");
-    assert_eq!(
-        poll_fn(|cx| socket.poll_recv(cx, &mut bufs, &mut meta))
-            .await
-            .unwrap(),
-        1
-    );
-    assert_eq!(&bufs[0][..5], b"valid");
+    let accepted = [0x40, 7, 8, 9, 10];
+    let plain = [rejected, accepted].concat();
+    queue_segments(&raw, &plain, 5, "127.0.0.3:3");
+    {
+        let mut receive = raw.receive.lock().unwrap();
+        let (wire, metadata) = receive.back_mut().unwrap();
+        wire.extend_from_slice(&[0; NONCE_LEN]);
+        metadata.len = wire.len();
+    }
+    for _ in 1..batches {
+        assert!(socket.poll_recv(&mut cx, &mut bufs, &mut meta).is_pending());
+    }
+    assert!(matches!(
+        socket.poll_recv(&mut cx, &mut bufs, &mut meta),
+        Poll::Ready(Ok(1))
+    ));
+    assert_eq!(&bufs[0][..5], accepted);
+    assert_eq!(meta[0].len, accepted.len());
+    assert_eq!(meta[0].stride, accepted.len());
     assert_eq!(meta[0].addr, "127.0.0.3:3".parse().unwrap());
+    assert_eq!(meta[0].ecn, Some(quinn::udp::EcnCodepoint::Ect0));
+    assert_eq!(meta[0].dst_ip, Some("127.0.0.9".parse().unwrap()));
 }
 
 struct TestWake(std::sync::atomic::AtomicUsize);

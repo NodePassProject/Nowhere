@@ -318,24 +318,26 @@ impl AsyncUdpSocket for MorphUdpSocket {
             {
                 continue;
             }
-            let segment_count = wire_meta.len.div_ceil(wire_stride);
+            let tail_len = wire_meta.len % wire_stride;
+            let wire_len = if tail_len <= NONCE_LEN {
+                wire_meta.len - tail_len
+            } else {
+                wire_meta.len
+            };
+            let segment_count = wire_len.div_ceil(wire_stride);
             let Some(nonce_bytes) = segment_count.checked_mul(NONCE_LEN) else {
                 continue;
             };
-            let Some(expected_len) = wire_meta.len.checked_sub(nonce_bytes) else {
+            let Some(expected_len) = wire_len.checked_sub(nonce_bytes) else {
                 continue;
             };
-            let final_wire_len = wire_meta.len % wire_stride;
-            if expected_len == 0
-                || expected_len > bufs[output].len()
-                || (final_wire_len != 0 && final_wire_len <= NONCE_LEN)
-            {
+            if expected_len == 0 || expected_len > bufs[output].len() {
                 continue;
             }
             let target = &mut bufs[output];
             let decoded_stride = wire_stride - NONCE_LEN;
             let mut decoded_len = 0;
-            for wire in storage[..wire_meta.len].chunks(wire_stride) {
+            for wire in storage[..wire_len].chunks(wire_stride) {
                 let (nonce, encrypted) = wire.split_at(NONCE_LEN);
                 let nonce: &[u8; NONCE_LEN] = nonce.try_into().expect("fixed nonce prefix");
                 let end = decoded_len + encrypted.len();
