@@ -1,13 +1,84 @@
 // Copyright (C) 2026 NodePassProject <https://github.com/NodePassProject>
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! UDP packet payload ownership and retained receive-budget tests.
+//! UDP stream send completion, packet payload ownership, and receive-budget tests.
 
+use std::future::poll_fn;
+use std::io::{Error, ErrorKind};
 use std::sync::Arc;
+use std::task::Poll;
+use std::time::Duration;
 
 use bytes::Bytes;
+use tokio::io::{BufWriter, DuplexStream, duplex};
+use tokio::time::timeout;
+
+use crate::protocol::test_support::read_udp_packet;
+use crate::transport::Stats;
 
 use super::*;
+
+fn buffered_stream_sender(writer: DuplexStream) -> UdpTunnelSender {
+    UdpTunnelSender {
+        transport: UdpSendTransport::Stream {
+            // Model a TLS writer that can accept a whole frame while the carrier is blocked.
+            writer: Box::pin(BufWriter::with_capacity(64, writer)),
+            handshake_timeout: Duration::from_secs(1),
+        },
+        stats: Arc::new(Stats::default()),
+        account: true,
+        cancel: tokio_util::sync::CancellationToken::new(),
+    }
+}
+
+#[tokio::test]
+async fn stream_send_flushes_a_single_packet_after_backpressure() {
+    let (writer, mut peer) = duplex(1);
+    let mut sender = buffered_stream_sender(writer);
+    let stats = Arc::clone(&sender.stats);
+    let body = b"\x01\x7f\x00\x00\x01\x00\x35ok";
+    let send = sender.send(body);
+    tokio::pin!(send);
+
+    poll_fn(|cx| {
+        assert!(send.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    assert_eq!(stats.udp_upload_bytes.load(Ordering::Relaxed), 0);
+
+    let (sent, received) = timeout(Duration::from_secs(1), async {
+        tokio::join!(send, read_udp_packet(&mut peer))
+    })
+    .await
+    .expect("single UDP frame stalled after the peer began reading");
+    assert!(sent.unwrap());
+    assert_eq!(received.unwrap().as_deref(), Some(body.as_slice()));
+    assert_eq!(
+        stats.udp_upload_bytes.load(Ordering::Relaxed),
+        body.len() as u64
+    );
+}
+
+#[tokio::test]
+async fn stream_send_propagates_flush_error_without_accounting() {
+    let (writer, peer) = duplex(1);
+    let mut sender = buffered_stream_sender(writer);
+    drop(peer);
+
+    let error = timeout(
+        Duration::from_secs(1),
+        sender.send(b"\x01\x7f\x00\x00\x01\x00\x35ok"),
+    )
+    .await
+    .expect("UDP send stalled with a closed peer")
+    .expect_err("UDP send succeeded despite a flush error");
+    assert_eq!(
+        error.downcast_ref::<Error>().map(Error::kind),
+        Some(ErrorKind::BrokenPipe)
+    );
+    assert_eq!(sender.stats.udp_upload_bytes.load(Ordering::Relaxed), 0);
+}
 
 #[test]
 fn buffered_packet_borrows_the_original_payload_range_including_empty_packets() {

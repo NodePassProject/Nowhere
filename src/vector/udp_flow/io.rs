@@ -7,6 +7,7 @@ use std::ops::Range;
 use std::sync::atomic::Ordering;
 
 use anyhow::{Result, bail};
+use tokio::io::AsyncWriteExt;
 
 use crate::common::{BudgetedDatagram, UdpDatagramSend};
 use crate::protocol::{UDP_PACKET_MAX, decode_target, write_udp_packet};
@@ -24,6 +25,7 @@ impl UdpTunnelSender {
         let sent = match &mut self.transport {
             UdpSendTransport::Stream { writer, .. } => {
                 write_udp_packet(writer, payload).await?;
+                writer.flush().await?;
                 true
             }
             UdpSendTransport::Quic {
