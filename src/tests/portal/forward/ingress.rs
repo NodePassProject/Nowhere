@@ -3,8 +3,7 @@
 
 //! SOCKS ingress forwarding and association cleanup across carriers.
 
-use crate::common::SocksAddress;
-use crate::common::{decode_udp_packet, encode_udp_packet_into};
+use crate::common::{SocksAddress, decode_udp_packet, encode_udp_packet_into};
 
 use super::*;
 

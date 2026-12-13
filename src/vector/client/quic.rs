@@ -120,7 +120,15 @@ impl PortalClient {
         let result = crate::protocol::read_flow_result(&mut recv)
             .await
             .map_err(OpenFlowError::Protocol)?;
-        Ok((QuicFlow { send, recv, udp }, SetupResult::from(result)))
+        Ok((
+            QuicFlow {
+                send,
+                recv,
+                udp,
+                connection: q.connection.clone(),
+            },
+            SetupResult::from(result),
+        ))
     }
 }
 

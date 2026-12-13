@@ -33,6 +33,7 @@ impl Forwarder {
                         Box::pin(read) as BoxReader,
                         Box::pin(write) as BoxWriter,
                         None,
+                        None,
                     ))
                 }
                 Outlet::Egress(registry) => {
@@ -42,8 +43,8 @@ impl Forwarder {
                     )
                     .await
                     .context("Egress TCP setup timeout")??;
-                    let (r, w, guard) = tunnel.into_parts();
-                    Ok((r, w, Some(guard)))
+                    let (r, w, guard, target_connection) = tunnel.into_parts();
+                    Ok((r, w, Some(guard), target_connection))
                 }
             }
         };
@@ -53,7 +54,7 @@ impl Forwarder {
             closed = incoming.closed() => { closed?; return Ok(()); },
             result = dial => result,
         };
-        let (mut target_read, mut target_write, _guard) = match dialed {
+        let (mut target_read, mut target_write, _guard, target_connection) = match dialed {
             Ok(parts) => parts,
             Err(error) => {
                 let _ = incoming
@@ -67,7 +68,10 @@ impl Forwarder {
                 return Err(error);
             }
         };
-        incoming.result(SetupResult::Ready).await?;
+        tokio::select! {
+            _ = crate::vector::wait_connection_closed(&target_connection) => return Ok(()),
+            result = incoming.result(SetupResult::Ready) => result?,
+        }
         let _active = ActiveFlow::new(self.stats.clone(), false);
         let (mut client_read, mut client_write, _client_guard) = incoming.into_tcp();
         let upload = async {
@@ -119,6 +123,7 @@ impl Forwarder {
         tokio::select! {
             _ = cancel.cancelled() => Ok(()),
             _ = self.shutdown.cancelled() => Ok(()),
+            _ = crate::vector::wait_connection_closed(&target_connection) => Ok(()),
             result = async {
                 tokio::select! {
                     result = &mut upload => {

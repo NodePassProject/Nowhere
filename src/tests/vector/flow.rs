@@ -60,6 +60,7 @@ async fn half_close_returns_its_buffer_before_shutdown_and_cancel_returns_the_ot
         }),
         Carrier::TlsTcp,
         TcpTunnelGuard { _flow: None },
+        None,
     );
     let task = tokio::spawn(relay_tcp(vector.inner.clone(), server, tunnel));
     tokio::task::yield_now().await;

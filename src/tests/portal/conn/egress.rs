@@ -3,9 +3,80 @@
 
 //! Portal egress connection regression tests.
 
+use std::sync::atomic::Ordering;
+
 use crate::protocol::test_support::addressed_datagram;
 
 use super::*;
+
+async fn register_quic(h: &Harness) -> (quinn::Endpoint, quinn::Connection) {
+    let (endpoint, peer) = connect(h).await;
+    let (mut auth, mut reply) = peer.open_bi().await.unwrap();
+    auth.write_all(&tag(&peer, true)).await.unwrap();
+    auth.finish().unwrap();
+    assert_eq!(reply.read_to_end(1).await.unwrap(), [0]);
+    peer.set_max_concurrent_bi_streams(1024u32.into());
+    (endpoint, peer)
+}
+
+async fn accept_tcp(peer: &quinn::Connection) -> (quinn::SendStream, quinn::RecvStream) {
+    let (mut send, mut recv) = peer.accept_bi().await.unwrap();
+    assert_eq!(
+        crate::protocol::read_flow_start(&mut recv).await.unwrap(),
+        Some(crate::protocol::FlowKind::Tcp)
+    );
+    assert_eq!(
+        crate::protocol::read_request(&mut recv).await.unwrap(),
+        Target::Ip("127.0.0.1:80".parse().unwrap())
+    );
+    crate::protocol::write_flow_result(&mut send, crate::protocol::FlowResult::Ready)
+        .await
+        .unwrap();
+    (send, recv)
+}
+
+#[tokio::test]
+async fn egress_quic_close_reclaims_tcp_flow_blocked_on_ingress_write() {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let h = Harness::new("egress", false).await;
+        let (endpoint, peer) = register_quic(&h).await;
+        let forward = h.inner.forward.clone();
+        let permits = forward.flows.available_permits();
+        let (incoming, mut client) = tokio::io::duplex(1);
+        let (reader, writer) = tokio::io::split(incoming);
+        let serving = tokio::spawn(forward.clone().serve(
+            crate::portal::forward::Incoming::Tls {
+                reader: Box::pin(reader),
+                writer: Box::pin(writer),
+                guard: crate::vector::TcpTunnelGuard { _flow: None },
+            },
+            CancellationToken::new(),
+        ));
+        client
+            .write_all(&[0, 1, 127, 0, 0, 1, 0, 80])
+            .await
+            .unwrap();
+        let (mut send, _recv) = accept_tcp(&peer).await;
+        assert_eq!(client.read_u8().await.unwrap(), SetupResult::Ready as u8);
+        send.write_all(b"blocked").await.unwrap();
+        assert_eq!(client.read_u8().await.unwrap(), b'b');
+        assert_eq!(forward.stats.tcp_download_bytes.load(Ordering::Relaxed), 0);
+        assert_eq!(forward.stats.tcp_active.load(Ordering::Relaxed), 1);
+        assert_eq!(forward.flows.available_permits(), permits - 1);
+        peer.close(0u32.into(), b"test");
+        tokio::time::timeout(Duration::from_secs(1), serving)
+            .await
+            .expect("blocked TCP flow survived Egress connection close")
+            .unwrap();
+        assert_eq!(forward.stats.tcp_active.load(Ordering::Relaxed), 0);
+        assert_eq!(forward.flows.available_permits(), permits);
+        assert_eq!(forward.buffers.cached_tcp_buffers(), 2);
+        endpoint.wait_idle().await;
+        h.close().await;
+    })
+    .await
+    .unwrap();
+}
 
 #[tokio::test]
 async fn multiple_quic_registrations_and_role_direction_cleanup() {

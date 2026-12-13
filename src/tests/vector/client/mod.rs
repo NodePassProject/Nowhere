@@ -25,6 +25,21 @@ fn quic_fixture() -> (quinn::Endpoint, Arc<PortalClient>) {
 fn quic_fixture_with_transport(
     configure: impl FnOnce(&mut quinn::TransportConfig),
 ) -> (quinn::Endpoint, Arc<PortalClient>) {
+    let (endpoint, url) = quic_server(configure);
+    let (config, credentials) = PortalClientConfig::from_probe_url(&url).unwrap();
+    let client = PortalClient::new(
+        config,
+        &credentials,
+        4 * 1024 * 1024,
+        Arc::new(Stats::default()),
+        true,
+        CancellationToken::new(),
+    )
+    .unwrap();
+    (endpoint, client)
+}
+
+fn quic_server(configure: impl FnOnce(&mut quinn::TransportConfig)) -> (quinn::Endpoint, url::Url) {
     let url = url::Url::parse("portal://0123456789abcdef0123456789abcdef@127.0.0.1:2000").unwrap();
     let (_, tls, mut server) = crate::common::new_server_configs_with_reload_interval(
         &url,
@@ -39,24 +54,12 @@ fn quic_fixture_with_transport(
         .max_concurrent_bidi_streams(1024u32.into());
     configure(Arc::get_mut(&mut server.transport).unwrap());
     let endpoint = quinn::Endpoint::server(server, "127.0.0.1:0".parse().unwrap()).unwrap();
-    let (config, credentials) = PortalClientConfig::from_probe_url(
-        &url::Url::parse(&format!(
-            "vector://0123456789abcdef0123456789abcdef@127.0.0.1/udp:{}?morph=0&pin={pin}",
-            endpoint.local_addr().unwrap().port(),
-        ))
-        .unwrap(),
-    )
+    let url = url::Url::parse(&format!(
+        "vector://0123456789abcdef0123456789abcdef@127.0.0.1/udp:{}?morph=0&pin={pin}",
+        endpoint.local_addr().unwrap().port(),
+    ))
     .unwrap();
-    let client = PortalClient::new(
-        config,
-        &credentials,
-        4 * 1024 * 1024,
-        Arc::new(Stats::default()),
-        true,
-        CancellationToken::new(),
-    )
-    .unwrap();
-    (endpoint, client)
+    (endpoint, url)
 }
 
 async fn read_first_request(

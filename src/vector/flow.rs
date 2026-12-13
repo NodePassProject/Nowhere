@@ -104,6 +104,7 @@ pub(crate) struct TcpTunnel {
     writer: BoxWriter,
     _guard: TcpTunnelGuard,
     carrier: Carrier,
+    pub(in crate::vector) connection: Option<quinn::Connection>,
 }
 
 pub(crate) struct TcpTunnelGuard {
@@ -116,12 +117,14 @@ impl TcpTunnel {
         writer: BoxWriter,
         carrier: Carrier,
         guard: TcpTunnelGuard,
+        connection: Option<quinn::Connection>,
     ) -> Self {
         Self {
             reader,
             writer,
             _guard: guard,
             carrier,
+            connection,
         }
     }
 
@@ -133,12 +136,28 @@ impl TcpTunnel {
         self.carrier
     }
 
-    pub(crate) fn into_parts(self) -> (BoxReader, BoxWriter, TcpTunnelGuard) {
-        (self.reader, self.writer, self._guard)
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        BoxReader,
+        BoxWriter,
+        TcpTunnelGuard,
+        Option<quinn::Connection>,
+    ) {
+        (self.reader, self.writer, self._guard, self.connection)
     }
 
     pub(crate) async fn close(mut self) -> std::io::Result<()> {
         self.writer.shutdown().await
+    }
+}
+
+pub(crate) async fn wait_connection_closed(connection: &Option<quinn::Connection>) {
+    match connection {
+        Some(connection) => {
+            connection.closed().await;
+        }
+        None => std::future::pending().await,
     }
 }
 
@@ -231,15 +250,21 @@ pub(in crate::vector) async fn relay_tcp(
         };
         tokio::pin!(client_to_portal);
         tokio::pin!(portal_to_client);
+        let relay = async {
+            tokio::select! {
+                result = &mut client_to_portal => match result {
+                    Ok(()) => timeout(tcp_read_timeout(), &mut portal_to_client).await.unwrap_or_else(|error| Err(error.into())),
+                    Err(error) => Err(error),
+                },
+                result = &mut portal_to_client => match result {
+                    Ok(()) => timeout(tcp_read_timeout(), &mut client_to_portal).await.unwrap_or_else(|error| Err(error.into())),
+                    Err(error) => Err(error),
+                },
+            }
+        };
         tokio::select! {
-            result = &mut client_to_portal => match result {
-                Ok(()) => timeout(tcp_read_timeout(), &mut portal_to_client).await.unwrap_or_else(|error| Err(error.into())),
-                Err(error) => Err(error),
-            },
-            result = &mut portal_to_client => match result {
-                Ok(()) => timeout(tcp_read_timeout(), &mut client_to_portal).await.unwrap_or_else(|error| Err(error.into())),
-                Err(error) => Err(error),
-            },
+            _ = wait_connection_closed(&tunnel.connection) => Ok(()),
+            result = relay => result,
         }
     }
 }

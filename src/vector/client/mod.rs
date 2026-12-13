@@ -41,6 +41,7 @@ pub(crate) struct PortalClient {
 pub(crate) struct QuicFlow {
     pub(crate) send: quinn::SendStream,
     pub(crate) recv: quinn::RecvStream,
+    pub(crate) connection: quinn::Connection,
     pub(crate) udp: Option<(
         crate::transport::UdpRoute,
         tokio::sync::mpsc::Receiver<crate::common::BudgetedDatagram>,
@@ -75,14 +76,16 @@ impl PortalClient {
         self: &Arc<Self>,
         target: &Target,
     ) -> std::result::Result<TcpTunnel, OpenFlowError> {
-        let (reader, writer, mut guard) = if self.config.net == CarrierMode::Tcp {
-            self.open_tls_flow(FlowRequest::Tcp(target)).await?
+        let (reader, writer, mut guard, connection) = if self.config.net == CarrierMode::Tcp {
+            let (reader, writer, guard) = self.open_tls_flow(FlowRequest::Tcp(target)).await?;
+            (reader, writer, guard, None)
         } else {
             let flow = self.open_quic_flow(FlowRequest::Tcp(target)).await?;
             (
                 Box::pin(flow.recv) as BoxReader,
                 Box::pin(flow.send) as BoxWriter,
                 TcpTunnelGuard { _flow: None },
+                Some(flow.connection),
             )
         };
         if self.account_stats {
@@ -94,6 +97,7 @@ impl PortalClient {
             writer,
             self.config.net.carrier(),
             guard,
+            connection,
         ))
     }
 

@@ -83,12 +83,13 @@ impl TlsConnection {
 pub(crate) async fn open_tcp(registry: &EgressRegistry, target: &Target) -> Result<TcpTunnel> {
     match registry.claim().await? {
         Selected::Quic(q) => {
-            let (send, recv) = open(q, FlowRequest::Tcp(target)).await?;
+            let (send, recv) = open(&q, FlowRequest::Tcp(target)).await?;
             Ok(TcpTunnel::new(
                 Box::pin(recv),
                 Box::pin(send),
                 Carrier::Quic,
                 TcpTunnelGuard { _flow: None },
+                Some(q.connection.clone()),
             ))
         }
         Selected::Tls(receiver) => {
@@ -103,6 +104,7 @@ pub(crate) async fn open_tcp(registry: &EgressRegistry, target: &Target) -> Resu
                 writer,
                 Carrier::TlsTcp,
                 TcpTunnelGuard { _flow: None },
+                None,
             ))
         }
     }
@@ -144,7 +146,7 @@ pub(crate) async fn open_udp(
 }
 
 async fn open(
-    q: Arc<QuicConnection>,
+    q: &Arc<QuicConnection>,
     request: FlowRequest<'_>,
 ) -> Result<(quinn::SendStream, quinn::RecvStream)> {
     let (mut send, mut recv) = q.connection.open_bi().await?;

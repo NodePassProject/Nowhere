@@ -27,7 +27,9 @@ use self::config::VectorConfig;
 
 pub(crate) use self::client::PortalClient;
 pub(crate) use self::config::PortalClientConfig;
-pub(crate) use self::flow::{BoxReader, BoxWriter, OpenFlowError, TcpTunnel, TcpTunnelGuard};
+pub(crate) use self::flow::{
+    BoxReader, BoxWriter, OpenFlowError, TcpTunnel, TcpTunnelGuard, wait_connection_closed,
+};
 pub(crate) use self::tls::fetch_certificate_fingerprint;
 pub(crate) use self::udp_flow::{ReceivedUdpPacket, UdpTunnel, UdpTunnelReceiver, UdpTunnelSender};
 

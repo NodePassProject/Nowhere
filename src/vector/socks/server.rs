@@ -156,6 +156,7 @@ async fn handle_client(
                         _ = shutdown.cancelled() => {
                             return Ok(());
                         }
+                        _ = crate::vector::wait_connection_closed(&tunnel.connection) => return Ok(()),
                         result = write_reply(
                             &mut stream,
                             reply,
