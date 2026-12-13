@@ -152,7 +152,7 @@ pub(super) async fn tcp_loop(
                     accept_at = tokio::time::Instant::now() + backoff;
                     backoff = (backoff * 2).min(Duration::from_millis(250));
                 }
-                Err(error) if matches!(error.kind(), std::io::ErrorKind::ConnectionAborted | std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::Interrupted) => {},
+                Err(error) if accept_retryable(&error) => {},
                 Err(error) => break Err(error.into()),
             },
             joined = tasks.join_next(), if !tasks.is_empty() => {
@@ -181,6 +181,34 @@ fn accept_resource_exhausted(error: &std::io::Error) -> bool {
         || error
             .raw_os_error()
             .is_some_and(|code| resource_errors.contains(&code))
+}
+
+fn accept_retryable(error: &std::io::Error) -> bool {
+    if matches!(
+        error.kind(),
+        std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::Interrupted
+    ) {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    if matches!(
+        error.raw_os_error(),
+        Some(
+            libc::ENETDOWN
+                | libc::EPROTO
+                | libc::ENOPROTOOPT
+                | libc::EHOSTDOWN
+                | libc::ENONET
+                | libc::EHOSTUNREACH
+                | libc::EOPNOTSUPP
+                | libc::ENETUNREACH
+        )
+    ) {
+        return true;
+    }
+    false
 }
 
 struct SilentRejections {
@@ -251,3 +279,7 @@ pub(super) async fn quic_loop(
     while tasks.join_next().await.is_some() {}
     result
 }
+
+#[cfg(test)]
+#[path = "../../tests/portal/runtime/mod.rs"]
+mod tests;
