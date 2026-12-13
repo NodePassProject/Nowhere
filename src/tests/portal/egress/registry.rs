@@ -13,6 +13,17 @@ impl EgressRegistry {
     pub(crate) fn online(&self) -> bool {
         self.registered_count() != 0
     }
+
+    pub(crate) fn registered_quic(&self) -> Option<Arc<QuicConnection>> {
+        self.queue
+            .lock()
+            .unwrap()
+            .iter()
+            .find_map(|entry| match &entry.kind {
+                EntryKind::Quic(q) => Some(q.clone()),
+                EntryKind::Tls { .. } => None,
+            })
+    }
 }
 
 async fn quic_pair() -> (

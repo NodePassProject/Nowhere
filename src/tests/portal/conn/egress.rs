@@ -5,7 +5,7 @@
 
 use std::sync::atomic::Ordering;
 
-use crate::protocol::test_support::addressed_datagram;
+use crate::protocol::test_support::{addressed_datagram, encode_udp_data};
 
 use super::*;
 
@@ -71,6 +71,144 @@ async fn egress_quic_close_reclaims_tcp_flow_blocked_on_ingress_write() {
         assert_eq!(forward.stats.tcp_active.load(Ordering::Relaxed), 0);
         assert_eq!(forward.flows.available_permits(), permits);
         assert_eq!(forward.buffers.cached_tcp_buffers(), 2);
+        endpoint.wait_idle().await;
+        h.close().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[test]
+fn egress_exhaustion_drains_until_peer_shutdown_or_deadline() {
+    for case in ["peer", "shutdown", "direction", "deadline"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "portal::tests::conn::egress::egress_exhaustion_child",
+                "--nocapture",
+            ])
+            .env("NOW_TEST_EGRESS_DRAIN_CASE", case)
+            .env("NOW_SHUTDOWN_TIMEOUT", "1s")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{case}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[tokio::test]
+async fn egress_exhaustion_child() {
+    let Ok(case) = std::env::var("NOW_TEST_EGRESS_DRAIN_CASE") else {
+        return;
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let h = Harness::new("egress", false).await;
+        let forward = &h.inner.forward;
+        let permits = forward.flows.available_permits();
+        let (endpoint, peer) = register_quic(&h).await;
+        let registry = h.inner.egress_registry.as_ref().unwrap();
+        let owned = loop {
+            if let Some(q) = registry.registered_quic() {
+                break q;
+            }
+            tokio::task::yield_now().await;
+        };
+        let client = h.client("tcp", false);
+        let target = Target::Ip("127.0.0.1:80".parse().unwrap());
+        let (tunnel, (mut send, mut recv)) = tokio::join!(client.open_tcp(&target), accept_tcp(&peer));
+        let mut tunnel = tunnel.unwrap();
+        let (udp_tunnel, (udp_id, _udp_send, _udp_recv)) = tokio::join!(
+            crate::vector::udp_flow::open_udp(client.clone()),
+            async {
+                let (mut send, mut recv) = peer.accept_bi().await.unwrap();
+                let id = crate::protocol::udp_flow_id(u64::from(recv.id()), true).unwrap();
+                assert_eq!(
+                    crate::protocol::read_flow_start(&mut recv).await.unwrap(),
+                    Some(crate::protocol::FlowKind::Udp),
+                );
+                crate::protocol::write_flow_result(&mut send, crate::protocol::FlowResult::Ready)
+                    .await.unwrap();
+                (id, send, recv)
+            }
+        );
+        let mut udp_tunnel = udp_tunnel.unwrap();
+        let last_stream = (u64::from(crate::protocol::MAX_FLOW_ID) - 1) * 4 + 1;
+        assert_eq!(owned.flow_id(last_stream).unwrap(), crate::protocol::MAX_FLOW_ID);
+        let started = tokio::time::Instant::now();
+        assert!(owned.flow_id(last_stream + 4).is_err());
+        while registry.online() {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            peer.close_reason().is_none(),
+            "draining closed an active bridge"
+        );
+        send.write_all(b"download").await.unwrap();
+        send.finish().unwrap();
+        let mut download = Vec::new();
+        tunnel.read_to_end(&mut download).await.unwrap();
+        assert_eq!(download, b"download");
+        tunnel.write_all(b"upload").await.unwrap();
+        tunnel.flush().await.unwrap();
+        let mut upload = [0; 6];
+        recv.read_exact(&mut upload).await.unwrap();
+        assert_eq!(&upload, b"upload");
+        let body = addressed_datagram(&Target::domain("Upstream.test", 53).unwrap(), b"udp");
+        assert!(udp_tunnel.send(&[9]).await.unwrap());
+        assert!(udp_tunnel.send(&body).await.unwrap());
+        let datagram = peer.read_datagram().await.unwrap();
+        assert!(matches!(
+            crate::protocol::decode_udp_frame_owned(datagram).unwrap(),
+            crate::protocol::OwnedUdpFrame::Data { flow_id, payload }
+                if flow_id == udp_id && payload == body
+        ));
+        for payload in [&[9][..], &body] {
+            peer.send_datagram(encode_udp_data(udp_id, payload).unwrap().into()).unwrap();
+        }
+        let mut udp_buffer = Vec::new();
+        let packet = udp_tunnel.recv_into(&mut udp_buffer).await.unwrap().unwrap();
+        assert_eq!(packet.payload(&udp_buffer), body);
+        assert_eq!(forward.stats.udp_upload_bytes.load(Ordering::Relaxed), body.len() as u64);
+        assert_eq!(forward.stats.udp_download_bytes.load(Ordering::Relaxed), body.len() as u64);
+        tokio::select! {
+            _ = peer.accept_bi() => panic!("draining Egress accepted another stream or closed early"),
+            _ = client.open_tcp(&target) => panic!("new Flow did not wait for a registration"),
+            _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+        }
+        assert!(peer.close_reason().is_none());
+        match case.as_str() {
+            "peer" => peer.close(0u32.into(), b"peer closed"),
+            "shutdown" => h.inner.forward.shutdown.cancel(),
+            "direction" => {
+                let (mut illegal, _) = peer.open_bi().await.unwrap();
+                illegal.write_all(b"illegal").await.unwrap();
+            },
+            "deadline" => {}
+            _ => panic!("unknown test case"),
+        }
+        let wait = if case == "deadline" { Duration::from_secs(2) } else { Duration::from_millis(500) };
+        tokio::time::timeout(wait, owned.cancel.cancelled())
+            .await
+            .unwrap();
+        if case == "deadline" {
+            assert!(started.elapsed() >= crate::common::shutdown_timeout());
+        }
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while forward.stats.tcp_active.load(Ordering::Relaxed) != 0
+                || forward.stats.udp_active.load(Ordering::Relaxed) != 0
+                || forward.flows.available_permits() != permits {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        drop(udp_tunnel);
+        drop(tunnel);
+        client
+            .close(tokio::time::Instant::now() + Duration::from_secs(1))
+            .await;
         endpoint.wait_idle().await;
         h.close().await;
     })

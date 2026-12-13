@@ -278,7 +278,7 @@ async fn quic_authenticated(
     );
     let _connection_owner = QuicOwner(q.clone());
     let mut tasks = JoinSet::new();
-    let _owner = if role == ConnectionRole::Egress {
+    let mut registration = if role == ConnectionRole::Egress {
         let Some(registry) = &portal.egress_registry else {
             bail!("Egress registration unavailable");
         };
@@ -320,7 +320,10 @@ async fn quic_authenticated(
         tokio::select! {
             _=portal.forward.shutdown.cancelled()=>break,
             _=q.cancel.cancelled()=>break,
-            _=q.draining.cancelled()=>break,
+            _ = q.draining.cancelled(), if role == ConnectionRole::Vector || registration.is_some() => {
+                if role == ConnectionRole::Vector { break; }
+                drop(registration.take());
+            },
             accepted=connection.accept_bi()=>match accepted {
                 Ok((send,recv))=>{
                     if role==ConnectionRole::Egress {bail!("Egress opened a business Stream");}
