@@ -184,16 +184,17 @@ fn accept_resource_exhausted(error: &std::io::Error) -> bool {
 }
 
 fn accept_retryable(error: &std::io::Error) -> bool {
-    if matches!(
+    matches!(
         error.kind(),
         std::io::ErrorKind::ConnectionAborted
             | std::io::ErrorKind::ConnectionReset
             | std::io::ErrorKind::Interrupted
-    ) {
-        return true;
-    }
-    #[cfg(target_os = "linux")]
-    if matches!(
+    ) || accept_pending_network_error(error)
+}
+
+#[cfg(target_os = "linux")]
+fn accept_pending_network_error(error: &std::io::Error) -> bool {
+    matches!(
         error.raw_os_error(),
         Some(
             libc::ENETDOWN
@@ -205,9 +206,11 @@ fn accept_retryable(error: &std::io::Error) -> bool {
                 | libc::EOPNOTSUPP
                 | libc::ENETUNREACH
         )
-    ) {
-        return true;
-    }
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+fn accept_pending_network_error(_: &std::io::Error) -> bool {
     false
 }
 
