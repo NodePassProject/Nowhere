@@ -7,6 +7,12 @@ use crate::protocol::test_support::{addressed_datagram, encode_udp_data};
 
 use super::*;
 
+fn send_udp_data(q: &quinn::Connection, id: u32, target: &Target, payload: &[u8]) {
+    let body = addressed_datagram(target, payload);
+    q.send_datagram(encode_udp_data(id, &body).unwrap().into())
+        .unwrap();
+}
+
 #[tokio::test]
 async fn persistent_udp_control_fin_reclaims_without_close_datagram() {
     let h = Harness::new("direct", false).await;
@@ -54,8 +60,7 @@ async fn persistent_udp_control_fin_reclaims_without_close_datagram() {
     })
     .await
     .unwrap();
-    q.send_datagram(bytes::Bytes::from(encode_udp_data(id, b"late").unwrap()))
-        .unwrap();
+    send_udp_data(&q, id, &target, b"late");
     let deadline = tokio::time::Instant::now() + Duration::from_millis(40);
     while let Ok(Ok(bytes)) = tokio::time::timeout_at(deadline, q.read_datagram()).await {
         assert!(matches!(
@@ -143,31 +148,30 @@ async fn pre_ready_unknown_and_auth_only_datagrams_never_reach_target() {
     let (endpoint, q) = connect(&h).await;
     let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let target = Target::Ip(socket.local_addr().unwrap());
-    let frame = encode_udp_data(1, b"auth-only").unwrap();
-    q.send_datagram(bytes::Bytes::from(frame)).unwrap();
+    send_udp_data(&q, 1, &target, b"auth-only");
     let (mut auth, mut response) = q.open_bi().await.unwrap();
     auth.write_all(&tag(&q, false)).await.unwrap();
     auth.finish().unwrap();
     response.read_to_end(0).await.unwrap();
     let (mut send, mut recv) = q.open_bi().await.unwrap();
     let id = crate::protocol::udp_flow_id(u64::from(send.id()), false).unwrap();
-    q.send_datagram(bytes::Bytes::from(
-        encode_udp_data(id, b"before request").unwrap(),
-    ))
-    .unwrap();
+    send_udp_data(&q, id, &target, b"before request");
     tokio::time::sleep(Duration::from_millis(30)).await;
     request(&mut send, 1, &target).await;
     assert_eq!(result(&mut recv).await, SetupResult::Ready);
-    q.send_datagram(bytes::Bytes::from(
-        encode_udp_data(1, b"still auth-only").unwrap(),
-    ))
-    .unwrap();
+    send_udp_data(&q, 1, &target, b"still auth-only");
     let mut bytes = [0; 64];
     assert!(
         tokio::time::timeout(Duration::from_millis(50), socket.recv(&mut bytes))
             .await
             .is_err()
     );
+    send_udp_data(&q, id, &target, b"ready");
+    let size = tokio::time::timeout(Duration::from_secs(1), socket.recv(&mut bytes))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&bytes[..size], b"ready");
     send.finish().unwrap();
     let _ = recv.read_to_end(0).await;
     q.close(0u32.into(), b"test");
@@ -245,24 +249,22 @@ async fn a_full_udp_flow_queue_does_not_block_another_flow_and_counters_reclaim(
 #[tokio::test]
 async fn datagrams_queued_before_auth_cannot_become_first_udp_flow_payload() {
     let h = Harness::new("direct", false).await;
-    let target = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let target = Target::Ip(socket.local_addr().unwrap());
     let (endpoint, q) = connect(&h).await;
-    q.send_datagram(encode_udp_data(1, b"early").unwrap().into())
-        .unwrap();
+    send_udp_data(&q, 1, &target, b"early");
     let (mut send, mut recv) = q.open_bi().await.unwrap();
     send.write_all(&tag(&q, false)).await.unwrap();
-    request(&mut send, 1, &Target::Ip(target.local_addr().unwrap())).await;
+    request(&mut send, 1, &target).await;
     assert_eq!(result(&mut recv).await, SetupResult::Ready);
     let mut buffer = [0; 32];
     assert!(
-        tokio::time::timeout(Duration::from_millis(100), target.recv_from(&mut buffer))
+        tokio::time::timeout(Duration::from_millis(100), socket.recv(&mut buffer))
             .await
             .is_err()
     );
-    let body = addressed_datagram(&Target::Ip(target.local_addr().unwrap()), b"ready");
-    q.send_datagram(encode_udp_data(1, &body).unwrap().into())
-        .unwrap();
-    let (size, _) = tokio::time::timeout(Duration::from_secs(1), target.recv_from(&mut buffer))
+    send_udp_data(&q, 1, &target, b"ready");
+    let size = tokio::time::timeout(Duration::from_secs(1), socket.recv(&mut buffer))
         .await
         .unwrap()
         .unwrap();
