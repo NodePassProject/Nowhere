@@ -174,7 +174,11 @@ async fn relay_udp(
     let upload = async {
         let mut state = UdpSendState::default();
         loop {
-            let Some(packet) = recv.recv_into(&mut input_buffer).await? else {
+            let packet = match &target_send {
+                TargetSender::Network(_) => recv.recv_body(&mut input_buffer).await?,
+                TargetSender::Tunnel(_) => recv.recv_into(&mut input_buffer).await?,
+            };
+            let Some(packet) = packet else {
                 return Ok::<_, anyhow::Error>(());
             };
             let payload = packet.payload(&input_buffer);

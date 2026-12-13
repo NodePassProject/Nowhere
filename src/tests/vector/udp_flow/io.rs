@@ -21,7 +21,6 @@ use super::*;
 fn buffered_stream_sender(writer: DuplexStream) -> UdpTunnelSender {
     UdpTunnelSender {
         transport: UdpSendTransport::Stream {
-            // Model a TLS writer that can accept a whole frame while the carrier is blocked.
             writer: Box::pin(BufWriter::with_capacity(64, writer)),
             handshake_timeout: Duration::from_secs(1),
         },
@@ -130,6 +129,34 @@ async fn owned_quic_receive_does_not_allocate_stream_storage() {
     assert_eq!(packet.payload(&buffer), body);
     assert_eq!(buffer.capacity(), 0);
     assert_eq!(budget.available_permits(), 0);
+    drop(packet);
+    assert_eq!(budget.available_permits(), 9);
+}
+
+#[tokio::test]
+async fn invalid_quic_body_releases_budget_before_next_valid_packet() {
+    let (sender, datagrams) = tokio::sync::mpsc::channel(2);
+    let invalid = Bytes::from_static(b"\x01\x7f");
+    let valid = Bytes::from_static(b"\x01\x7f\x00\x00\x01\x00\x35");
+    let budget = Arc::new(tokio::sync::Semaphore::new(invalid.len() + valid.len()));
+    for payload in [invalid, valid.clone()] {
+        let permit = crate::common::reserve_udp_budget(budget.clone(), payload.len()).unwrap();
+        sender
+            .send(BudgetedDatagram::new(payload, permit))
+            .await
+            .unwrap();
+    }
+    drop(sender);
+    let mut receiver = UdpTunnelReceiver {
+        transport: UdpReceiveTransport::Quic(datagrams),
+        stats: Arc::new(Stats::default()),
+        account: false,
+        cancel: tokio_util::sync::CancellationToken::new(),
+    };
+    let packet = receiver.recv_into(&mut Vec::new()).await.unwrap().unwrap();
+    assert_eq!(packet.payload(&[]), valid);
+    assert_eq!(budget.available_permits(), 2);
+    assert_eq!(receiver.stats.udp_download_bytes.load(Ordering::Relaxed), 0);
     drop(packet);
     assert_eq!(budget.available_permits(), 9);
 }

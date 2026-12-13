@@ -1,21 +1,151 @@
 // Copyright (C) 2026 NodePassProject <https://github.com/NodePassProject>
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! SOCKS UDP payload ownership and receive storage release through forwarding.
+//! Egress UDP address validation, idle timeout, and SOCKS receive storage tests.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::io::DuplexStream;
 use tokio::net::{TcpListener, UdpSocket};
 
-use crate::common::encode_udp_packet_into;
 use crate::common::{
     COMMAND_UDP_ASSOCIATE, DialPolicy, OutboundDialer, REPLY_SUCCEEDED, SocksAddress, SocksConfig,
-    authenticate, read_request, write_reply,
+    authenticate, encode_udp_packet_into, read_request, write_reply,
 };
 use crate::protocol::Target;
-use crate::protocol::test_support::addressed_datagram;
+use crate::protocol::test_support::{addressed_datagram, read_udp_packet};
 
 use super::*;
+
+fn stream_tunnel(stream: DuplexStream, stats: Arc<crate::transport::Stats>) -> UdpTunnel {
+    let (reader, writer) = tokio::io::split(stream);
+    UdpTunnel::stream(
+        Box::pin(reader),
+        Box::pin(writer),
+        crate::vector::TcpTunnelGuard { _flow: None },
+        stats,
+        false,
+        Duration::from_secs(1),
+    )
+}
+
+fn egress_bridge(
+    idle: Duration,
+) -> (
+    Arc<Forwarder>,
+    DuplexStream,
+    DuplexStream,
+    tokio::task::JoinHandle<Result<()>>,
+) {
+    let mut portal = crate::Portal::new(
+        url::Url::parse("portal://0123456789abcdef0123456789abcdef@127.0.0.1:2000?out=egress")
+            .unwrap(),
+        crate::common::Logger,
+    )
+    .unwrap();
+    let forward = &mut Arc::get_mut(&mut portal.inner).unwrap().forward;
+    Arc::get_mut(forward).unwrap().runtime.udp_idle_timeout = idle;
+    let (input, client) = tokio::io::duplex(4096);
+    let (output, egress) = tokio::io::duplex(4096);
+    let mut input = stream_tunnel(input, forward.stats.clone());
+    let target = stream_tunnel(output, forward.stats.clone());
+    let input_cancel = input.cancellation();
+    let target_cancel = target.cancellation();
+    let task = tokio::spawn({
+        let forward = forward.clone();
+        async move {
+            relay_udp(
+                &forward,
+                &mut input,
+                &mut UdpTarget::Tunnel(target),
+                CancellationToken::new(),
+                input_cancel,
+                target_cancel,
+                &mut Vec::new(),
+            )
+            .await
+        }
+    });
+    (forward.clone(), client, egress, task)
+}
+
+#[tokio::test]
+async fn egress_bridge_drops_only_invalid_bodies_in_both_directions() {
+    let (forward, mut client, mut egress, task) = egress_bridge(Duration::from_secs(3));
+    let invalid = [
+        vec![],
+        vec![9],
+        vec![1, 127, 0],
+        vec![1, 127, 0, 0, 1, 0, 0],
+        vec![3, 0, 0, 53],
+        vec![3, 3, b'a', b' ', b'b', 0, 53],
+    ];
+    let bodies = [
+        addressed_datagram(&Target::domain("Upstream.test", 3478).unwrap(), b""),
+        addressed_datagram(&Target::Ip("192.0.2.1:53".parse().unwrap()), b"payload"),
+        addressed_datagram(&Target::Ip("[2001:db8::1]:53".parse().unwrap()), b"v6"),
+    ];
+    let mut total = 0;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        for bad in invalid {
+            for good in &bodies {
+                crate::protocol::write_udp_packet(&mut client, &bad)
+                    .await
+                    .unwrap();
+                crate::protocol::write_udp_packet(&mut client, good)
+                    .await
+                    .unwrap();
+                assert_eq!(read_udp_packet(&mut egress).await.unwrap().unwrap(), *good);
+                crate::protocol::write_udp_packet(&mut egress, &bad)
+                    .await
+                    .unwrap();
+                crate::protocol::write_udp_packet(&mut egress, good)
+                    .await
+                    .unwrap();
+                assert_eq!(read_udp_packet(&mut client).await.unwrap().unwrap(), *good);
+                total += good.len() as u64;
+            }
+        }
+        while forward.stats.udp_download_bytes.load(Ordering::Relaxed) != total {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        forward.stats.udp_upload_bytes.load(Ordering::Relaxed),
+        total
+    );
+    assert_eq!(
+        forward.stats.udp_download_bytes.load(Ordering::Relaxed),
+        total
+    );
+    forward.shutdown.cancel();
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn invalid_bridge_packets_do_not_extend_idle_timeout() {
+    let idle = Duration::from_millis(150);
+    let (forward, mut client, mut egress, task) = egress_bridge(idle);
+    let start = tokio::time::Instant::now();
+    tokio::select! {
+        biased;
+        result = task => result.unwrap().unwrap(),
+        _ = async {
+            loop {
+                crate::protocol::write_udp_packet(&mut client, &[9]).await.unwrap();
+                crate::protocol::write_udp_packet(&mut egress, &[9]).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        } => unreachable!(),
+        _ = tokio::time::sleep(idle * 4) => panic!("invalid datagrams kept the bridge alive"),
+    }
+    assert!(start.elapsed() >= idle);
+    assert_eq!(forward.stats.udp_upload_bytes.load(Ordering::Relaxed), 0);
+    assert_eq!(forward.stats.udp_download_bytes.load(Ordering::Relaxed), 0);
+}
 
 #[tokio::test]
 async fn socks_target_receiver_preserves_address_and_releases_storage_before_waiting() {
