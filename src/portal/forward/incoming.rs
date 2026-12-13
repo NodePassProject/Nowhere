@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
-use crate::protocol::{FlowKind, FlowResult, SetupResult, Target};
+use crate::protocol::{FlowKind, SetupResult, Target};
 use crate::transport::{QuicConnection, Stats};
 use crate::vector::{BoxReader, BoxWriter, TcpTunnelGuard, UdpTunnel};
 
@@ -64,7 +64,7 @@ impl Incoming {
             writer: &mut W,
             result: SetupResult,
         ) -> Result<()> {
-            crate::protocol::write_flow_result(writer, FlowResult::from(result)).await?;
+            crate::protocol::write_setup_result(writer, result).await?;
             writer.flush().await?;
             if result != SetupResult::Ready {
                 writer.shutdown().await?;

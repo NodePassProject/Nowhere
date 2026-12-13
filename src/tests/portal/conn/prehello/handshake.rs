@@ -275,11 +275,7 @@ async fn fragmented_client_hello_continues_authentication_and_bidirectional_flow
             }
         }
         assert_eq!(
-            SetupResult::from(
-                crate::protocol::read_flow_result(&mut result.as_slice())
-                    .await
-                    .unwrap()
-            ),
+            read_setup_result(&mut result.as_slice()).await.unwrap(),
             SetupResult::Ready
         );
         wait_active(&h, 0).await;

@@ -12,7 +12,7 @@ use tokio::time::timeout;
 
 use crate::common::Logger;
 use crate::protocol::{
-    ConnectionRole, FlowKind, FlowResult, read_auth_frame, read_request, write_flow_result,
+    ConnectionRole, FlowKind, read_auth_frame, read_request, write_setup_result,
 };
 use crate::vector::tls::EXPORTER_LABEL;
 
@@ -162,7 +162,7 @@ async fn cancelling_a_reused_udp_setup_releases_its_route_and_preserves_the_conn
         let peer = tokio::spawn(async move {
             let connection = peer_endpoint.accept().await.unwrap().await.unwrap();
             let (mut send, _recv, _) = read_first_request(&connection, &credentials).await;
-            write_flow_result(&mut send, FlowResult::Ready)
+            write_setup_result(&mut send, SetupResult::Ready)
                 .await
                 .unwrap();
             send.finish().unwrap();
@@ -179,7 +179,7 @@ async fn cancelling_a_reused_udp_setup_releases_its_route_and_preserves_the_conn
                 crate::protocol::read_flow_start(&mut recv).await.unwrap(),
                 Some(FlowKind::Udp)
             );
-            write_flow_result(&mut send, FlowResult::Ready)
+            write_setup_result(&mut send, SetupResult::Ready)
                 .await
                 .unwrap();
             send.finish().unwrap();

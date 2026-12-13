@@ -358,15 +358,12 @@ async fn max_one_replaces_consumed_standby_without_exceeding_one() {
         .unwrap();
     let result = tokio::time::timeout(
         Duration::from_secs(2),
-        crate::protocol::read_flow_result(&mut seed),
+        crate::protocol::read_setup_result(&mut seed),
     )
     .await
     .unwrap()
     .unwrap();
-    assert_eq!(
-        crate::protocol::SetupResult::from(result),
-        crate::protocol::SetupResult::Ready
-    );
+    assert_eq!(result, crate::protocol::SetupResult::Ready);
     drop(seed);
     drop(replacement);
     shutdown.cancel();

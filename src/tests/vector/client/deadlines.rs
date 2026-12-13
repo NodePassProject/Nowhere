@@ -145,7 +145,7 @@ async fn quic_lock_wait_and_reused_ready_share_one_budget_without_closing_active
     let peer = tokio::spawn(async move {
         let connection = peer_endpoint.accept().await.unwrap().await.unwrap();
         let (mut send, recv, _) = read_first_request(&connection, &credentials).await;
-        write_flow_result(&mut send, FlowResult::Ready)
+        write_setup_result(&mut send, SetupResult::Ready)
             .await
             .unwrap();
         let (blocked_send, mut blocked_recv) = connection.accept_bi().await.unwrap();

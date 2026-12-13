@@ -117,7 +117,7 @@ impl PortalClient {
         send.write_all(&bytes[..prefix + size])
             .await
             .map_err(|e| OpenFlowError::Transport(e.into()))?;
-        let result = crate::protocol::read_flow_result(&mut recv)
+        let result = crate::protocol::read_setup_result(&mut recv)
             .await
             .map_err(OpenFlowError::Protocol)?;
         Ok((
@@ -127,7 +127,7 @@ impl PortalClient {
                 udp,
                 connection: q.connection.clone(),
             },
-            SetupResult::from(result),
+            result,
         ))
     }
 }

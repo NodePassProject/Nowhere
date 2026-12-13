@@ -170,10 +170,10 @@ pub(crate) async fn write_start(writer: &mut BoxWriter, flow: FlowRequest<'_>) -
 }
 
 pub(crate) async fn read_ready(reader: &mut BoxReader) -> std::result::Result<(), OpenFlowError> {
-    let result = crate::protocol::read_flow_result(reader)
+    let result = crate::protocol::read_setup_result(reader)
         .await
         .map_err(OpenFlowError::Protocol)?;
-    match SetupResult::from(result) {
+    match result {
         SetupResult::Ready => Ok(()),
         result => Err(OpenFlowError::Setup(result)),
     }

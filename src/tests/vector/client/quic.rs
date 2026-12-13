@@ -33,7 +33,7 @@ async fn socks_half_close_allows_upload_until_quic_connection_closes() {
         let (mut send, mut recv, kind) =
             read_first_request(&peer, &vector.client.credentials).await;
         assert_eq!(kind, FlowKind::Tcp);
-        write_flow_result(&mut send, FlowResult::Ready)
+        write_setup_result(&mut send, SetupResult::Ready)
             .await
             .unwrap();
         let mut replies = [0; 12];
@@ -84,7 +84,7 @@ async fn rejected_udp_setup_releases_its_route_and_reuses_the_authenticated_conn
         let connection = peer_endpoint.accept().await.unwrap().await.unwrap();
         let (mut send, _recv, kind) = read_first_request(&connection, &credentials).await;
         assert_eq!(kind, FlowKind::Udp);
-        write_flow_result(&mut send, SetupResult::FlowLimit.into())
+        write_setup_result(&mut send, SetupResult::FlowLimit)
             .await
             .unwrap();
         send.finish().unwrap();
@@ -94,7 +94,7 @@ async fn rejected_udp_setup_releases_its_route_and_reuses_the_authenticated_conn
                 crate::protocol::read_flow_start(&mut recv).await.unwrap(),
                 Some(FlowKind::Udp)
             );
-            write_flow_result(&mut send, FlowResult::Ready)
+            write_setup_result(&mut send, SetupResult::Ready)
                 .await
                 .unwrap();
             send.finish().unwrap();
@@ -180,7 +180,7 @@ async fn normal_tcp_and_udp_first_flows_pipeline_on_stream_zero_and_reuse_withou
                 if kind == FlowKind::Tcp {
                     assert_eq!(read_request(&mut recv).await.unwrap(), expected);
                 }
-                write_flow_result(&mut send, FlowResult::Ready)
+                write_setup_result(&mut send, SetupResult::Ready)
                     .await
                     .unwrap();
                 let _ = recv.read_to_end(0).await;
@@ -234,7 +234,7 @@ async fn server_initiated_stream_still_closes_vector_after_authentication() {
     let peer = tokio::spawn(async move {
         let connection = server_endpoint.accept().await.unwrap().await.unwrap();
         let (mut send, _recv, _) = read_first_request(&connection, &credentials).await;
-        write_flow_result(&mut send, FlowResult::Ready)
+        write_setup_result(&mut send, SetupResult::Ready)
             .await
             .unwrap();
         let (mut illegal, _) = connection.open_bi().await.unwrap();

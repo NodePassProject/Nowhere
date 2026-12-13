@@ -225,13 +225,10 @@ async fn parked_tls_auth_frame_must_finish_before_original_deadline() {
         if late {
             let _ = tls.flush().await;
             assert!(
-                tokio::time::timeout(
-                    Duration::from_millis(500),
-                    crate::protocol::read_flow_result(&mut tls)
-                )
-                .await
-                .unwrap()
-                .is_err()
+                tokio::time::timeout(Duration::from_millis(500), read_setup_result(&mut tls))
+                    .await
+                    .unwrap()
+                    .is_err()
             );
             assert!(
                 tokio::time::timeout(Duration::from_millis(50), target.accept())
@@ -244,8 +241,8 @@ async fn parked_tls_auth_frame_must_finish_before_original_deadline() {
             sent.unwrap();
             tls.flush().await.unwrap();
             assert_eq!(
-                crate::protocol::read_flow_result(&mut tls).await.unwrap(),
-                crate::protocol::FlowResult::Ready
+                read_setup_result(&mut tls).await.unwrap(),
+                SetupResult::Ready
             );
             let (mut destination, _) = target.accept().await.unwrap();
             tls.write_all(b"promoted").await.unwrap();

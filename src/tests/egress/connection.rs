@@ -130,9 +130,7 @@ async fn accepted_barrier_prevents_dial_when_business_stream_arrives_first() {
         .unwrap()
         .unwrap();
     assert_eq!(
-        crate::protocol::SetupResult::from(
-            crate::protocol::read_flow_result(&mut recv).await.unwrap()
-        ),
+        crate::protocol::read_setup_result(&mut recv).await.unwrap(),
         crate::protocol::SetupResult::Ready
     );
     connection.close(0u32.into(), b"test");

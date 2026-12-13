@@ -166,11 +166,10 @@ async fn write_request(send: &mut quinn::SendStream, request: FlowRequest<'_>) -
 async fn ready(recv: &mut quinn::RecvStream) -> Result<()> {
     let result = tokio::time::timeout(
         crate::common::flow_setup_timeout(),
-        crate::protocol::read_flow_result(recv),
+        crate::protocol::read_setup_result(recv),
     )
     .await
     .context("Egress setup timeout")??;
-    let result = SetupResult::from(result);
     if result != SetupResult::Ready {
         return Err(crate::vector::OpenFlowError::Setup(result).into());
     }

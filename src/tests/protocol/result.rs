@@ -20,7 +20,8 @@ async fn fixed_results_roundtrip_and_reject_unknown_or_truncated() {
         assert_eq!(encode_setup_result(result), [byte as u8]);
         assert_eq!(decode_setup_result(&[byte as u8]).unwrap(), result);
         let mut bytes = Vec::new();
-        write_flow_result(&mut bytes, result.into()).await.unwrap();
+        write_setup_result(&mut bytes, result).await.unwrap();
+        assert_eq!(bytes, [byte as u8]);
         assert_eq!(
             read_setup_result(&mut bytes.as_slice()).await.unwrap(),
             result
@@ -28,6 +29,7 @@ async fn fixed_results_roundtrip_and_reject_unknown_or_truncated() {
     }
     for byte in 5..=255 {
         assert!(decode_setup_result(&[byte]).is_err());
+        assert!(read_setup_result(&mut [byte].as_slice()).await.is_err());
     }
     assert!(decode_setup_result(&[]).is_err());
     assert!(decode_setup_result(&[0, 0]).is_err());

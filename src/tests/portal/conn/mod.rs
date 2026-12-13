@@ -11,7 +11,7 @@ mod udp;
 mod vn;
 
 use crate::protocol::test_support::encode_target;
-use crate::protocol::{AuthTransport, encode_auth_frame};
+use crate::protocol::{AuthTransport, encode_auth_frame, read_setup_result};
 
 use super::*;
 
@@ -44,13 +44,8 @@ async fn request(send: &mut quinn::SendStream, kind: u8, target: &Target) {
 }
 
 async fn result(recv: &mut quinn::RecvStream) -> SetupResult {
-    SetupResult::from(
-        tokio::time::timeout(
-            Duration::from_secs(2),
-            crate::protocol::read_flow_result(recv),
-        )
+    tokio::time::timeout(Duration::from_secs(2), read_setup_result(recv))
         .await
         .unwrap()
-        .unwrap(),
-    )
+        .unwrap()
 }

@@ -100,7 +100,7 @@ async fn tls_replay(morph: bool) {
     request.extend(encode_target(&target).unwrap());
     first.write_all(&request).await.unwrap();
     assert_eq!(
-        SetupResult::from(crate::protocol::read_flow_result(&mut first).await.unwrap()),
+        read_setup_result(&mut first).await.unwrap(),
         SetupResult::Ready
     );
     first.shutdown().await.unwrap();
@@ -150,11 +150,7 @@ async fn tls_replay(morph: bool) {
         .await
         .unwrap();
     assert_eq!(
-        SetupResult::from(
-            crate::protocol::read_flow_result(&mut authenticated)
-                .await
-                .unwrap()
-        ),
+        read_setup_result(&mut authenticated).await.unwrap(),
         SetupResult::Ready
     );
     authenticated.write_all(b"resumed flow").await.unwrap();

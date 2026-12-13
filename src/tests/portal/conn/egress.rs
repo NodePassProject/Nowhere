@@ -6,6 +6,7 @@
 use std::sync::atomic::Ordering;
 
 use crate::protocol::test_support::{addressed_datagram, encode_udp_data};
+use crate::protocol::write_setup_result;
 
 use super::*;
 
@@ -29,7 +30,7 @@ async fn accept_tcp(peer: &quinn::Connection) -> (quinn::SendStream, quinn::Recv
         crate::protocol::read_request(&mut recv).await.unwrap(),
         Target::Ip("127.0.0.1:80".parse().unwrap())
     );
-    crate::protocol::write_flow_result(&mut send, crate::protocol::FlowResult::Ready)
+    write_setup_result(&mut send, SetupResult::Ready)
         .await
         .unwrap();
     (send, recv)
@@ -130,7 +131,7 @@ async fn egress_exhaustion_child() {
                     crate::protocol::read_flow_start(&mut recv).await.unwrap(),
                     Some(crate::protocol::FlowKind::Udp),
                 );
-                crate::protocol::write_flow_result(&mut send, crate::protocol::FlowResult::Ready)
+                write_setup_result(&mut send, SetupResult::Ready)
                     .await.unwrap();
                 (id, send, recv)
             }
@@ -328,12 +329,9 @@ async fn portal_passes_udp_domain_and_payload_unchanged_to_egress() {
                     crate::protocol::read_flow_start(&mut stream).await.unwrap(),
                     Some(crate::protocol::FlowKind::Udp),
                 );
-                crate::protocol::write_flow_result(
-                    &mut stream,
-                    crate::protocol::FlowResult::from(SetupResult::Ready),
-                )
-                .await
-                .unwrap();
+                write_setup_result(&mut stream, SetupResult::Ready)
+                    .await
+                    .unwrap();
                 stream.flush().await.unwrap();
                 let size = stream.read_u16().await.unwrap() as usize;
                 let mut received = vec![0; size];
@@ -427,12 +425,9 @@ async fn claimed_tls_flow_keeps_connection_permit_and_outlives_standby_ttl() {
             Some(crate::protocol::FlowKind::Tcp)
         );
         crate::protocol::read_request(&mut stream).await.unwrap();
-        crate::protocol::write_flow_result(
-            &mut stream,
-            crate::protocol::FlowResult::from(SetupResult::Ready),
-        )
-        .await
-        .unwrap();
+        write_setup_result(&mut stream, SetupResult::Ready)
+            .await
+            .unwrap();
         stream.flush().await.unwrap();
         let mut byte = [0];
         while stream.read_exact(&mut byte).await.is_ok() {
@@ -491,12 +486,9 @@ async fn selected_tls_failure_never_falls_back_to_healthy_quic() {
     let peer = tokio::spawn(async move {
         crate::protocol::read_flow_start(&mut stream).await.unwrap();
         crate::protocol::read_request(&mut stream).await.unwrap();
-        crate::protocol::write_flow_result(
-            &mut stream,
-            crate::protocol::FlowResult::from(SetupResult::DialFailed),
-        )
-        .await
-        .unwrap();
+        write_setup_result(&mut stream, SetupResult::DialFailed)
+            .await
+            .unwrap();
         stream.flush().await.unwrap();
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

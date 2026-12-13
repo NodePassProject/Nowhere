@@ -45,74 +45,6 @@ impl TryFrom<u8> for SetupResult {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
-pub enum FlowErrorCode {
-    InvalidRequest = 1,
-    FlowLimit = 2,
-    DialFailed = 3,
-    InternalError = 4,
-}
-
-impl TryFrom<u8> for FlowErrorCode {
-    type Error = anyhow::Error;
-
-    fn try_from(value: u8) -> Result<Self> {
-        let setup = SetupResult::try_from(value)?;
-        Self::try_from(setup)
-    }
-}
-
-impl TryFrom<SetupResult> for FlowErrorCode {
-    type Error = anyhow::Error;
-
-    fn try_from(value: SetupResult) -> Result<Self> {
-        match value {
-            SetupResult::Ready => bail!("protocol::result: READY is not an error"),
-            SetupResult::InvalidRequest => Ok(Self::InvalidRequest),
-            SetupResult::FlowLimit => Ok(Self::FlowLimit),
-            SetupResult::DialFailed => Ok(Self::DialFailed),
-            SetupResult::InternalError => Ok(Self::InternalError),
-        }
-    }
-}
-
-impl From<FlowErrorCode> for SetupResult {
-    fn from(value: FlowErrorCode) -> Self {
-        match value {
-            FlowErrorCode::InvalidRequest => Self::InvalidRequest,
-            FlowErrorCode::FlowLimit => Self::FlowLimit,
-            FlowErrorCode::DialFailed => Self::DialFailed,
-            FlowErrorCode::InternalError => Self::InternalError,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FlowResult {
-    Ready,
-    Reject(FlowErrorCode),
-}
-
-impl From<FlowResult> for SetupResult {
-    fn from(value: FlowResult) -> Self {
-        match value {
-            FlowResult::Ready => Self::Ready,
-            FlowResult::Reject(code) => code.into(),
-        }
-    }
-}
-
-impl From<SetupResult> for FlowResult {
-    fn from(value: SetupResult) -> Self {
-        if value == SetupResult::Ready {
-            Self::Ready
-        } else {
-            Self::Reject(FlowErrorCode::try_from(value).expect("non-READY setup result"))
-        }
-    }
-}
-
 pub const fn encode_setup_result(result: SetupResult) -> [u8; SETUP_RESULT_LEN] {
     [result as u8]
 }
@@ -144,17 +76,6 @@ pub async fn read_setup_result<R: AsyncRead + Unpin>(reader: &mut R) -> Result<S
         .await
         .context("protocol::result::read_setup_result: failed to read result")?;
     decode_setup_result(&byte)
-}
-
-pub async fn write_flow_result<W: AsyncWrite + Unpin>(
-    writer: &mut W,
-    result: FlowResult,
-) -> Result<()> {
-    write_setup_result(writer, result.into()).await
-}
-
-pub async fn read_flow_result<R: AsyncRead + Unpin>(reader: &mut R) -> Result<FlowResult> {
-    Ok(read_setup_result(reader).await?.into())
 }
 
 #[cfg(test)]
