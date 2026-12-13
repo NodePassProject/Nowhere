@@ -284,5 +284,5 @@ pub(super) async fn quic_loop(
 }
 
 #[cfg(test)]
-#[path = "../../tests/portal/runtime/mod.rs"]
+#[path = "../../tests/portal/runtime.rs"]
 mod tests;

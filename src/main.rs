@@ -3,7 +3,7 @@
 
 //! Command-line entry point for Portal, Vector and Egress.
 
-use std::{env, error, fmt};
+use std::{env, error, fmt, future::Future};
 
 use anyhow::{Context, Result, bail};
 use nowhere::{
@@ -81,14 +81,21 @@ Documentation:
   https://github.com/NodePassProject/Nowhere/tree/main/docs
 ";
 
-#[tokio::main]
-async fn main() {
-    if let Err(err) = start(env::args().collect()).await {
+fn main() {
+    if let Err(err) = run_cli(start(env::args().collect())) {
         if should_print_start_error(&err) {
             Logger.error(format_args!("{err:#}"));
         }
+        Logger.flush();
         std::process::exit(1);
     }
+}
+
+fn run_cli(command: impl Future<Output = Result<()>>) -> Result<()> {
+    let runtime = tokio::runtime::Runtime::new().expect("Failed building the Runtime");
+    let output = runtime.block_on(command);
+    runtime.shutdown_background();
+    output
 }
 
 fn should_print_start_error(error: &anyhow::Error) -> bool {
