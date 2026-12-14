@@ -3,7 +3,10 @@
 
 //! Portal udp connection regression tests.
 
+use std::sync::atomic::Ordering;
+
 use crate::protocol::test_support::{addressed_datagram, encode_udp_data};
+use crate::protocol::{OwnedUdpFrame, decode_udp_frame_owned};
 
 use super::*;
 
@@ -76,42 +79,78 @@ async fn persistent_udp_control_fin_reclaims_without_close_datagram() {
 
 #[tokio::test]
 async fn udp_reset_and_stop_sending_reclaim_only_the_owned_flow() {
-    let h = Harness::new("direct", false).await;
-    let (target, echo) = udp_echo().await;
-    let (endpoint, q) = connect(&h).await;
-    let (mut auth, mut response) = q.open_bi().await.unwrap();
-    auth.write_all(&tag(&q, false)).await.unwrap();
-    auth.finish().unwrap();
-    response.read_to_end(0).await.unwrap();
-    for reset in [true, false] {
-        let (mut send, mut recv) = q.open_bi().await.unwrap();
-        request(&mut send, 1, &target).await;
-        assert_eq!(result(&mut recv).await, SetupResult::Ready);
-        if reset {
-            send.reset(7u32.into()).unwrap();
-        } else {
-            recv.stop(7u32.into()).unwrap();
-        }
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while h
-                .inner
-                .forward
-                .stats
-                .udp_active
-                .load(std::sync::atomic::Ordering::Relaxed)
-                != 0
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let h = Harness::new("direct", false).await;
+        let (target, echo) = udp_echo().await;
+        let late = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let late_target = Target::Ip(late.local_addr().unwrap());
+        let (endpoint, q) = connect(&h).await;
+        let (mut auth, mut response) = q.open_bi().await.unwrap();
+        auth.write_all(&tag(&q, false)).await.unwrap();
+        auth.finish().unwrap();
+        response.read_to_end(0).await.unwrap();
+        let forward = &h.inner.forward;
+        let permits = forward.flows.available_permits();
+        let wait_flows = async |expected: usize| {
+            while forward.stats.udp_active.load(Ordering::Relaxed) != expected as i32
+                || forward.flows.available_permits() != permits - expected
             {
                 tokio::task::yield_now().await;
             }
-        })
-        .await
-        .unwrap();
-        assert!(q.close_reason().is_none());
-    }
-    q.close(0u32.into(), b"test");
-    endpoint.wait_idle().await;
-    h.close().await;
-    echo.abort();
+        };
+        let open = async |expected| {
+            let (mut send, mut recv) = q.open_bi().await.unwrap();
+            let id = crate::protocol::udp_flow_id(u64::from(send.id()), false).unwrap();
+            request(&mut send, 1, &target).await;
+            assert_eq!(result(&mut recv).await, SetupResult::Ready);
+            wait_flows(expected).await;
+            (id, send, recv)
+        };
+        let exchange = async |id, data: &[u8]| {
+            send_udp_data(&q, id, &target, data);
+            loop {
+                let bytes = q.read_datagram().await.unwrap();
+                match decode_udp_frame_owned(bytes).unwrap() {
+                    OwnedUdpFrame::Close { flow_id } if flow_id != id => continue,
+                    OwnedUdpFrame::Data { flow_id, payload } => {
+                        assert_eq!(flow_id, id);
+                        assert_eq!(payload, addressed_datagram(&target, data));
+                        break;
+                    }
+                    _ => panic!("unexpected UDP frame"),
+                }
+            }
+        };
+        let (other, mut control, _response) = open(1).await;
+        exchange(other, b"before").await;
+        for reset in [true, false] {
+            let (id, mut send, mut recv) = open(2).await;
+            exchange(id, b"packet").await;
+            if reset {
+                send.reset(7u32.into()).unwrap();
+            } else {
+                recv.stop(7u32.into()).unwrap();
+            }
+            wait_flows(1).await;
+            assert!(q.close_reason().is_none());
+            send_udp_data(&q, id, &late_target, b"late");
+            exchange(other, b"after").await;
+            assert!(
+                tokio::time::timeout(Duration::from_millis(40), late.recv(&mut [0; 16]))
+                    .await
+                    .is_err(),
+                "closed flow forwarded a late datagram"
+            );
+        }
+        control.finish().unwrap();
+        wait_flows(0).await;
+        q.close(0u32.into(), b"test");
+        endpoint.wait_idle().await;
+        h.close().await;
+        echo.abort();
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]

@@ -173,6 +173,44 @@ impl Drop for Harness {
     }
 }
 
+pub(super) async fn quic_forwarder() -> (
+    quinn::Endpoint,
+    quinn::Endpoint,
+    quinn::Connection,
+    Arc<crate::transport::QuicConnection>,
+    Arc<crate::portal::forward::Forwarder>,
+) {
+    let portal = Portal::new(
+        Url::parse(&format!("portal://{KEY}@127.0.0.1:2000?morph=0")).unwrap(),
+        Logger,
+    )
+    .unwrap();
+    let inner = portal.inner;
+    let server = listener::listen_endpoint(
+        inner.quic_server_config.clone(),
+        "127.0.0.1:0".parse().unwrap(),
+        None,
+    )
+    .unwrap();
+    let pin = crate::tls_test_support::server_certificate_pin(&inner.tls_server_config);
+    let port = server.local_addr().unwrap().port();
+    let url = Url::parse(&format!(
+        "vector://{KEY}@127.0.0.1/udp:{port}?morph=0&pin={pin}"
+    ))
+    .unwrap();
+    let (config, _) = PortalClientConfig::from_probe_url(&url).unwrap();
+    let tls = crate::vector::tls::ClientTls::new(&config).unwrap();
+    let (client, connection) =
+        tokio::join!(crate::vector::client::connect_quic(&config, &tls), async {
+            server.accept().await.unwrap().await.unwrap()
+        });
+    let (endpoint, peer) = client.unwrap();
+    connection.set_max_concurrent_bi_streams(1024u32.into());
+    let owned =
+        crate::transport::QuicConnection::new(connection, false, inner.runtime.udp_queue_bytes);
+    (server, endpoint, peer, owned, inner.forward.clone())
+}
+
 async fn tcp_echo() -> (Target, JoinHandle<()>) {
     tcp_echo_family("127.0.0.1").await
 }

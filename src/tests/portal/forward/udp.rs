@@ -1,7 +1,7 @@
 // Copyright (C) 2026 NodePassProject <https://github.com/NodePassProject>
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Egress UDP address validation, idle timeout, and SOCKS receive storage tests.
+//! UDP route activation, Egress validation, idle timeout, and SOCKS receive storage tests.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,9 +14,62 @@ use crate::common::{
     authenticate, encode_udp_packet_into, read_request, write_reply,
 };
 use crate::protocol::Target;
-use crate::protocol::test_support::{addressed_datagram, read_udp_packet};
+use crate::protocol::test_support::{addressed_datagram, encode_udp_data, read_udp_packet};
 
 use super::*;
+
+#[tokio::test]
+async fn pending_udp_route_survives_flow_id_exhaustion_after_ready() {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let (_server, _endpoint, peer, connection, forward) =
+            crate::portal::tests::quic_forwarder().await;
+        let (mut request, mut response) = peer.open_bi().await.unwrap();
+        request.write_all(&[1]).await.unwrap();
+        let (send, mut recv) = connection.connection.accept_bi().await.unwrap();
+        assert_eq!(
+            crate::protocol::read_flow_start(&mut recv).await.unwrap(),
+            Some(crate::protocol::FlowKind::Udp)
+        );
+        let id = connection.flow_id(u64::from(send.id())).unwrap();
+        let pending = connection.register(id).unwrap();
+        let mut incoming = Incoming::Quic {
+            send,
+            recv,
+            connection: connection.clone(),
+        };
+        incoming.result(SetupResult::Ready).await.unwrap();
+        assert_eq!(
+            crate::protocol::read_setup_result(&mut response)
+                .await
+                .unwrap(),
+            SetupResult::Ready
+        );
+        assert!(
+            connection
+                .flow_id(u64::from(crate::protocol::MAX_FLOW_ID) * 4)
+                .is_err()
+        );
+        assert!(connection.draining.is_cancelled());
+        let mut tunnel = incoming
+            .into_udp(
+                forward.stats.clone(),
+                forward.runtime.handshake_timeout,
+                Some(pending),
+            )
+            .unwrap();
+        tunnel.activate();
+        let body = addressed_datagram(&Target::Ip("127.0.0.1:53".parse().unwrap()), b"ready");
+        peer.send_datagram(encode_udp_data(id, &body).unwrap().into())
+            .unwrap();
+        let mut buffer = Vec::new();
+        let packet = tunnel.recv_into(&mut buffer).await.unwrap().unwrap();
+        assert_eq!(packet.payload(&buffer), body);
+        tunnel.close().await;
+        connection.close();
+    })
+    .await
+    .unwrap();
+}
 
 fn stream_tunnel(stream: DuplexStream, stats: Arc<crate::transport::Stats>) -> UdpTunnel {
     let (reader, writer) = tokio::io::split(stream);

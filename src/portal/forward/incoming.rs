@@ -133,10 +133,12 @@ impl Incoming {
                 send,
                 connection,
             } => {
-                let id = connection.flow_id(u64::from(send.id()))?;
                 let (route, datagrams) = match pending {
                     Some(route) => route,
-                    None => connection.register(id)?,
+                    None => {
+                        let id = connection.flow_id(u64::from(send.id()))?;
+                        connection.register(id)?
+                    }
                 };
                 UdpTunnel::quic(route, datagrams, send, recv, stats, false)
             }
