@@ -32,6 +32,7 @@ pub(super) struct Ember {
 
 struct Ready {
     id: Id,
+    publication: u64,
     expires_at: Instant,
     claim: oneshot::Sender<Transfer>,
 }
@@ -44,6 +45,7 @@ struct State {
     backoff: Duration,
     generation: u64,
     connecting: usize,
+    last_publication: u64,
     ready: VecDeque<Ready>,
 }
 
@@ -95,8 +97,11 @@ impl Reservation {
         state.connecting -= 1;
         self.id = Some(id);
         state.succeeded();
+        state.last_publication += 1;
+        let publication = state.last_publication;
         state.ready.push_back(Ready {
             id,
+            publication,
             expires_at,
             claim,
         });
@@ -115,9 +120,9 @@ impl Drop for Reservation {
 }
 
 impl Ember {
-    pub(super) async fn claim(&self) -> Option<TlsFlow> {
+    pub(super) async fn claim(&self) -> Option<(TlsFlow, u64)> {
         loop {
-            let claimed = {
+            let (claimed, publication) = {
                 let mut state = self.state.lock().unwrap();
                 let entry = state.ready.pop_front()?;
                 if Instant::now() >= entry.expires_at {
@@ -127,10 +132,10 @@ impl Ember {
                 if entry.claim.send(transfer).is_err() {
                     continue;
                 }
-                claimed
+                (claimed, state.last_publication)
             };
             if let Ok(stream) = claimed.await {
-                return Some(stream);
+                return Some((stream, publication));
             }
         }
     }
@@ -192,12 +197,16 @@ impl Ember {
         }
     }
 
-    pub(super) fn invalidate(&self) {
-        self.state.lock().unwrap().ready.clear();
+    pub(super) fn invalidate(&self, publication: u64) {
+        self.state
+            .lock()
+            .unwrap()
+            .ready
+            .retain(|entry| entry.publication > publication);
     }
 
     pub(super) async fn close(&self, deadline: Instant) {
-        self.invalidate();
+        self.state.lock().unwrap().ready.clear();
         let drain = || async {
             while poll_fn(|cx| self.tasks.lock().unwrap().poll_join_next(cx))
                 .await

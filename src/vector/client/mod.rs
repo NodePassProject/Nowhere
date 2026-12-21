@@ -132,9 +132,9 @@ impl PortalClient {
         let setup = async {
             let mut demand = self.ember.as_ref();
             if let Some(ember) = demand
-                && let Some(stream) = ember.claim().await
+                && let Some((stream, publication)) = ember.claim().await
             {
-                claimed = Some(ember);
+                claimed = Some((ember, publication));
                 match self.start_tls_flow(stream, request, demand.take()).await {
                     Err(OpenFlowError::Setup(SetupResult::InvalidRequest)) => claimed = None,
                     result => return result,
@@ -153,11 +153,11 @@ impl PortalClient {
                 result.unwrap_or_else(|error| Err(OpenFlowError::Transport(error.into())))
             },
         };
-        if let Some(ember) = claimed {
+        if let Some((ember, publication)) = claimed {
             match &result {
-                Err(OpenFlowError::Transport(_)) => ember.invalidate(),
+                Err(OpenFlowError::Transport(_)) => ember.invalidate(publication),
                 Err(OpenFlowError::Protocol(error)) if error.is::<std::io::Error>() => {
-                    ember.invalidate()
+                    ember.invalidate(publication)
                 }
                 _ => {}
             }

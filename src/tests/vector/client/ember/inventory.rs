@@ -70,6 +70,73 @@ fn backoff_coalesces_failures_and_ignores_old_generations() {
     assert_eq!(state.cooldown_until, Some(now + BACKOFF_MIN));
 }
 
+#[test]
+fn backoff_same_batch_success_and_failure_follow_completion_order() {
+    let now = Instant::now();
+    let mut state = State::default();
+    let generation = state.generation;
+    state.succeeded();
+    assert_eq!(state.generation, generation);
+    state.failed(generation, now);
+    assert_eq!(state.backoff, BACKOFF_MIN);
+    assert_eq!(state.cooldown_until, Some(now + BACKOFF_MIN));
+    assert_eq!(state.generation, generation + 1);
+
+    let mut state = State::default();
+    let generation = state.generation;
+    state.failed(generation, now);
+    assert_eq!(state.backoff, BACKOFF_MIN);
+    state.succeeded();
+    assert_eq!(state.backoff, Duration::ZERO);
+    assert!(state.cooldown_until.is_none());
+    assert_eq!(state.generation, generation + 2);
+    state.failed(generation, now);
+    assert_eq!(state.backoff, Duration::ZERO);
+    assert!(state.cooldown_until.is_none());
+    assert_eq!(state.generation, generation + 2);
+}
+
+#[test]
+fn backoff_late_failures_are_ignored_and_late_success_resets_newer_batches() {
+    for success_first in [false, true] {
+        let mut state = State::default();
+        let now = Instant::now();
+        let old = state.generation;
+        state.failed(old, now);
+        let now = state.cooldown_until.unwrap();
+        let current = state.generation;
+        state.failed(old, now);
+        assert_eq!(state.backoff, BACKOFF_MIN);
+        assert_eq!(state.cooldown_until, Some(now));
+        assert_eq!(state.generation, current);
+
+        if success_first {
+            state.succeeded();
+            state.failed(current, now);
+        } else {
+            state.failed(current, now);
+            assert_eq!(state.backoff, BACKOFF_MIN * 2);
+            assert_eq!(state.cooldown_until, Some(now + BACKOFF_MIN * 2));
+            state.failed(old, now);
+            assert_eq!(state.cooldown_until, Some(now + BACKOFF_MIN * 2));
+            assert_eq!(state.generation, current + 1);
+            state.succeeded();
+        }
+        assert_eq!(state.backoff, Duration::ZERO);
+        assert!(state.cooldown_until.is_none());
+        let fresh = state.generation;
+        assert_eq!(fresh, current + if success_first { 1 } else { 2 });
+        state.failed(old, now);
+        state.failed(current, now);
+        assert_eq!(state.generation, fresh);
+        assert_eq!(state.backoff, Duration::ZERO);
+        assert!(state.cooldown_until.is_none());
+        state.failed(fresh, now);
+        assert_eq!(state.backoff, BACKOFF_MIN);
+        assert_eq!(state.cooldown_until, Some(now + BACKOFF_MIN));
+    }
+}
+
 #[tokio::test]
 async fn fifo_single_claim_expiration_and_disconnect() {
     timeout(LIMIT, async {
@@ -77,8 +144,8 @@ async fn fifo_single_claim_expiration_and_disconnect() {
         let mut first = inject(&fixture).await;
         let mut second = inject(&fixture).await;
         let (a, b) = tokio::join!(fixture.ember().claim(), fixture.ember().claim());
-        let (_, mut a, _) = a.unwrap();
-        let (_, mut b, _) = b.unwrap();
+        let ((_, mut a, _), _) = a.unwrap();
+        let ((_, mut b, _), _) = b.unwrap();
         a.write_all(b"a").await.unwrap();
         b.write_all(b"b").await.unwrap();
         assert_eq!(first.read_u8().await.unwrap(), b'a');
@@ -208,11 +275,11 @@ async fn establishing_connections_are_not_claimed_and_completion_sets_fifo_order
         wait_for(|| fixture.client.ember_ready_count() == 1).await;
         let mut first = fixture.authenticate(first).await;
         wait_for(|| fixture.client.ember_ready_count() == 2).await;
-        let (_, mut writer, _) = fixture.ember().claim().await.unwrap();
+        let ((_, mut writer, _), _) = fixture.ember().claim().await.unwrap();
         writer.write_all(b"b").await.unwrap();
         writer.flush().await.unwrap();
         assert_eq!(second.read_u8().await.unwrap(), b'b');
-        let (_, mut writer, _) = fixture.ember().claim().await.unwrap();
+        let ((_, mut writer, _), _) = fixture.ember().claim().await.unwrap();
         writer.write_all(b"a").await.unwrap();
         writer.flush().await.unwrap();
         assert_eq!(first.read_u8().await.unwrap(), b'a');
@@ -379,7 +446,8 @@ async fn concurrent_claims_deliver_each_standby_exactly_once() {
             let barrier = barrier.clone();
             claims.spawn(async move {
                 barrier.wait().await;
-                if let Some((_, mut writer, _)) = client.ember.as_ref().unwrap().claim().await {
+                if let Some(((_, mut writer, _), _)) = client.ember.as_ref().unwrap().claim().await
+                {
                     writer.write_u8(id as u8).await.unwrap();
                     return true;
                 }

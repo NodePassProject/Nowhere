@@ -150,6 +150,67 @@ async fn blackhole_and_eof_invalidate_ready_but_preserve_connecting() {
     .unwrap();
 }
 
+#[tokio::test]
+async fn delayed_blackhole_preserves_connections_published_after_claim() {
+    timeout(LIMIT, async {
+        let fixture = Fixture::new(Duration::from_millis(500), true).await;
+        let mut warm = inject(&fixture).await;
+        let mut old = inject(&fixture).await;
+        let connecting = reservation(fixture.ember());
+        let pending = reservation(fixture.ember());
+        let (stream, mut pending_peer) = tokio::io::duplex(64);
+        let (reader, writer) = tokio::io::split(stream);
+        let expires_at = Instant::now() + LIMIT;
+        let shutdown = fixture.client.shutdown.clone();
+        let (publish, published) = oneshot::channel();
+        fixture.ember().tasks.lock().unwrap().spawn(async move {
+            published.await.unwrap();
+            standby(
+                (Box::pin(reader), Box::pin(writer), TcpTunnelGuard { _flow: None }),
+                pending,
+                expires_at,
+                &shutdown,
+            ).await;
+        });
+
+        let opening = fixture.client.open_tls_flow(FlowRequest::Udp);
+        tokio::pin!(opening);
+        poll_fn(|cx| {
+            assert!(opening.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        }).await;
+        assert_eq!(fixture.client.ember_ready_count(), 1);
+        assert_eq!(fixture.ember().state.lock().unwrap().connecting, 2);
+
+        let mut during_handoff = inject(&fixture).await;
+        suppress_refill(&fixture);
+        tokio::select! {
+            _ = &mut opening => panic!("setup ended before request"),
+            _ = request(&mut warm, FlowKind::Udp) => {},
+        }
+        let mut new = inject(&fixture).await;
+        publish.send(()).unwrap();
+        wait_for(|| fixture.client.ember_ready_count() == 4).await;
+        assert!(matches!(opening.await, Err(OpenFlowError::Transport(error)) if error.is::<tokio::time::error::Elapsed>()));
+        assert_eq!(fixture.client.ember_ready_count(), 3);
+        assert_eq!(fixture.ember().state.lock().unwrap().connecting, 1);
+        assert_eq!(old.read(&mut [0]).await.unwrap(), 0);
+
+        let ((_, mut writer, _), _) = fixture.ember().claim().await.unwrap();
+        writer.write_u8(b'h').await.unwrap();
+        assert_eq!(during_handoff.read_u8().await.unwrap(), b'h');
+        let ((_, mut writer, _), _) = fixture.ember().claim().await.unwrap();
+        writer.write_u8(b'n').await.unwrap();
+        assert_eq!(new.read_u8().await.unwrap(), b'n');
+        let ((_, mut writer, _), _) = fixture.ember().claim().await.unwrap();
+        writer.write_u8(b'p').await.unwrap();
+        assert_eq!(pending_peer.read_u8().await.unwrap(), b'p');
+        fixture.no_accept().await;
+        drop(connecting);
+        fixture.close().await;
+    }).await.unwrap();
+}
+
 struct BrokenWriter {
     flush: bool,
     writes: usize,

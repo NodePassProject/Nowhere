@@ -134,9 +134,9 @@ refill after the cooldown.
 If a claimed connection returns INVALID_REQUEST, Vector may retry the Request
 once on a cold TLS connection within the original Flow setup deadline. Other
 setup errors end the attempt without replay. A transport failure or timeout
-during setup on a claimed connection discards the remaining ready inventory;
-ongoing preparation continues. Service shutdown cancels and reclaims pending
-preparations and standbys.
+during setup on a claimed connection discards remaining standbys that were
+ready at claim time. Later publications and ongoing preparations are preserved.
+Service shutdown cancels and reclaims pending preparations and standbys.
 
 ## Monitor Egress
 
