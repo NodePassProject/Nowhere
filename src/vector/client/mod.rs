@@ -3,15 +3,18 @@
 
 //! Vector client state, TLS flow setup, and bounded connection shutdown.
 
+mod ember;
 mod quic;
 
+use std::future::{Future, poll_fn};
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, error::Elapsed, timeout_at};
 use tokio_util::sync::CancellationToken;
 
 use crate::protocol::{
@@ -20,11 +23,14 @@ use crate::protocol::{
 };
 use crate::transport::{QuicConnection, Stats};
 
+use self::ember::Ember;
 use super::config::CarrierMode;
 use super::tls::ClientTls;
 use super::{BoxReader, BoxWriter, OpenFlowError, PortalClientConfig, TcpTunnel, TcpTunnelGuard};
 
 pub(crate) use self::quic::connect_quic;
+
+type TlsFlow = (BoxReader, BoxWriter, TcpTunnelGuard);
 
 pub(crate) struct PortalClient {
     pub(crate) config: PortalClientConfig,
@@ -35,6 +41,7 @@ pub(crate) struct PortalClient {
     flow_setup_timeout: Duration,
     udp_queue_bytes: usize,
     quic: Mutex<Option<(quinn::Endpoint, Arc<QuicConnection>)>>,
+    ember: Option<Ember>,
     pub(super) shutdown: CancellationToken,
 }
 
@@ -68,8 +75,23 @@ impl PortalClient {
             flow_setup_timeout: crate::common::flow_setup_timeout(),
             udp_queue_bytes,
             quic: Mutex::new(None),
+            ember: None,
             shutdown,
         }))
+    }
+
+    pub(crate) fn for_service(
+        config: PortalClientConfig,
+        credentials: &Credentials,
+        udp_queue_bytes: usize,
+        stats: Arc<Stats>,
+        shutdown: CancellationToken,
+    ) -> Result<Arc<Self>> {
+        let mut client = Self::new(config, credentials, udp_queue_bytes, stats, true, shutdown)?;
+        if client.config.net == CarrierMode::Tcp {
+            Arc::get_mut(&mut client).expect("new client").ember = Some(Ember::default());
+        }
+        Ok(client)
     }
 
     pub(crate) async fn open_tcp(
@@ -104,51 +126,73 @@ impl PortalClient {
     pub(super) async fn open_tls_flow(
         &self,
         request: FlowRequest<'_>,
-    ) -> std::result::Result<(BoxReader, BoxWriter, TcpTunnelGuard), OpenFlowError> {
+    ) -> std::result::Result<TlsFlow, OpenFlowError> {
         let deadline = Instant::now() + self.flow_setup_timeout;
-        tokio::select! {
+        let mut claimed = None;
+        let setup = async {
+            let mut demand = self.ember.as_ref();
+            if let Some(ember) = demand
+                && let Some(stream) = ember.claim().await
+            {
+                claimed = Some(ember);
+                match self.start_tls_flow(stream, request, demand.take()).await {
+                    Err(OpenFlowError::Setup(SetupResult::InvalidRequest)) => claimed = None,
+                    result => return result,
+                }
+            }
+            let stream = self
+                .open_tls_stream()
+                .await
+                .map_err(OpenFlowError::Transport)?;
+            self.start_tls_flow(stream, request, demand).await
+        };
+        let result = tokio::select! {
             biased;
-            _ = self.shutdown.cancelled() => Err(OpenFlowError::Cancelled),
-            result = timeout_at(deadline, async {
-                let (mut reader, mut writer, guard) = self.open_tls_stream()
-                    .await.map_err(OpenFlowError::Transport)?;
-                write_start(&mut writer, request).await.map_err(OpenFlowError::Protocol)?;
-                read_ready(&mut reader).await?;
-                Ok((reader, writer, guard))
-            }) => result.map_err(|error| OpenFlowError::Transport(error.into()))?,
+            _ = self.shutdown.cancelled() => return Err(OpenFlowError::Cancelled),
+            result = tls_setup_until(deadline, setup) => {
+                result.unwrap_or_else(|error| Err(OpenFlowError::Transport(error.into())))
+            },
+        };
+        if let Some(ember) = claimed {
+            match &result {
+                Err(OpenFlowError::Transport(_)) => ember.invalidate(),
+                Err(OpenFlowError::Protocol(error)) if error.is::<std::io::Error>() => {
+                    ember.invalidate()
+                }
+                _ => {}
+            }
         }
+        result
     }
 
-    pub(crate) async fn open_tls_stream(&self) -> Result<(BoxReader, BoxWriter, TcpTunnelGuard)> {
+    async fn start_tls_flow(
+        &self,
+        (mut reader, mut writer, guard): TlsFlow,
+        request: FlowRequest<'_>,
+        demand: Option<&Ember>,
+    ) -> std::result::Result<TlsFlow, OpenFlowError> {
+        write_start(&mut writer, request)
+            .await
+            .map_err(OpenFlowError::Protocol)?;
+        if let Some(ember) = demand {
+            ember.refill(self);
+        }
+        read_ready(&mut reader).await?;
+        Ok((reader, writer, guard))
+    }
+
+    async fn open_tls_stream(&self) -> Result<TlsFlow> {
         if self.shutdown.is_cancelled() {
             bail!("client shutting down");
         }
-        let endpoint = self.config.tcp_endpoint().context("TLS endpoint missing")?;
-        let (stream, exporter) = self
-            .tls
-            .connect_tcp(
-                &self.config.remote.carrier_addr(endpoint),
-                &self.config.dial_policy,
-                endpoint.family,
-            )
-            .await?;
-        let (reader, mut writer) = tokio::io::split(stream);
-        writer
-            .write_all(&encode_auth_frame(
-                self.credentials.vector_key,
-                AuthTransport::TlsTcp,
-                &exporter,
-            ))
-            .await?;
-        Ok((
-            Box::pin(reader),
-            Box::pin(writer),
-            TcpTunnelGuard { _flow: None },
-        ))
+        connect_tls(&self.config, &self.tls, self.credentials.vector_key).await
     }
 
     pub(crate) async fn close(&self, deadline: Instant) {
         self.shutdown.cancel();
+        if let Some(ember) = &self.ember {
+            ember.close(deadline).await;
+        }
         let Ok(mut state) = tokio::time::timeout_at(deadline, self.quic.lock()).await else {
             return;
         };
@@ -159,6 +203,48 @@ impl PortalClient {
             let _ = tokio::time::timeout_at(deadline, endpoint.wait_idle()).await;
         }
     }
+}
+
+async fn tls_setup_until<T>(
+    deadline: Instant,
+    setup: impl Future<Output = T>,
+) -> std::result::Result<T, Elapsed> {
+    tokio::pin!(setup);
+    timeout_at(
+        deadline,
+        poll_fn(|cx| {
+            if Instant::now() >= deadline {
+                Poll::Pending
+            } else {
+                setup.as_mut().poll(cx)
+            }
+        }),
+    )
+    .await
+}
+
+async fn connect_tls(
+    config: &PortalClientConfig,
+    tls: &ClientTls,
+    key: [u8; 32],
+) -> Result<TlsFlow> {
+    let endpoint = config.tcp_endpoint().context("TLS endpoint missing")?;
+    let (stream, exporter) = tls
+        .connect_tcp(
+            &config.remote.carrier_addr(endpoint),
+            &config.dial_policy,
+            endpoint.family,
+        )
+        .await?;
+    let (reader, mut writer) = tokio::io::split(stream);
+    writer
+        .write_all(&encode_auth_frame(key, AuthTransport::TlsTcp, &exporter))
+        .await?;
+    Ok((
+        Box::pin(reader),
+        Box::pin(writer),
+        TcpTunnelGuard { _flow: None },
+    ))
 }
 
 pub(crate) async fn write_start(writer: &mut BoxWriter, flow: FlowRequest<'_>) -> Result<()> {

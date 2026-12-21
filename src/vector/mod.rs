@@ -86,12 +86,11 @@ impl VectorRuntime {
         let read_bps = rate_limit_bytes_per_second(config.rate_mbps) as i64;
         let write_bps = rate_limit_bytes_per_second(config.etar_mbps) as i64;
         let rate_limiter = RateLimiter::new(read_bps, write_bps).map(Arc::new);
-        let client = PortalClient::new(
+        let client = PortalClient::for_service(
             config.portal_client_config(),
             &credentials,
             udp_queue_bytes,
             stats.clone(),
-            true,
             shutdown.clone(),
         )?;
         Ok(Self {
