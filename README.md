@@ -120,7 +120,9 @@ families through the endpoint path. See [Configuration](docs/configuration.md).
 
 ### Connection and flow
 
-TLS dedicates a connection to each Flow. QUIC shares a connection across Flows,
+TLS dedicates a connection to each Flow. Native TLS Vector services use
+[Ember](docs/operations.md#vector-tls-ember) to prepare connections on demand
+for subsequent TCP and UDP Flows. QUIC shares a connection across Flows,
 using streams for TCP and streams plus DATAGRAMs for UDP. A UDP Flow can carry
 datagrams to multiple destinations and return their actual source addresses.
 Egress opens its own outbound connection to Portal, so its host needs no

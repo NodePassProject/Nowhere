@@ -7,6 +7,7 @@ Inspect service state, diagnose setup and manage the lifetime of running instanc
 - [Read local status](#read-local-status)
 - [Diagnose target setup](#diagnose-target-setup)
 - [Check deployment settings](#check-deployment-settings)
+- [Vector TLS Ember](#vector-tls-ember)
 - [Monitor Egress](#monitor-egress)
 - [Direct UDP delivery](#direct-udp-delivery)
 - [Understand failure boundaries](#understand-failure-boundaries)
@@ -84,6 +85,58 @@ credentials.
 
 See [Configuration](configuration.md#startup-logs) for startup output and
 [Platforms](platforms.md#network-exposure) for firewall and container exposure.
+
+## Vector TLS Ember
+
+Native Vector services using TLS prepare single-use standby connections after
+real Flow requests have been written and flushed. TCP and UDP Flows share one
+FIFO inventory per Vector instance. Ember is enabled automatically and requires
+no configuration. It does not apply to QUIC, probe, or Egress.
+
+A standby has completed TCP, optional Morph, TLS and AuthFrame transmission.
+There is no separate authentication acknowledgement. Portal authenticates the
+connection and waits for its Request within its existing handshake timeout.
+Vector sends the Request only when a real Flow claims the connection. It waits
+for READY before sending payload. Each claimed connection serves one Flow.
+
+On a miss, Vector opens a cold connection immediately. After a successful
+Request flush, Ember updates its demand credit and prepares missing connections
+asynchronously, in parallel with the SetupResult wait. Credit starts at zero
+and follows:
+
+```text
+credit = min(8, credit * exp(-gap / 1s) + 1)
+target = floor(credit)
+```
+
+The gap is the elapsed monotonic time since the previous counted Flow request.
+The inventory includes connections being established and those waiting to be
+claimed. It is bounded at eight, has no minimum size, and receives no periodic
+refill. Each preparation task holds a slot until it exits, including during
+handoff and bounded shutdown. A lower target leaves existing standbys to
+expire or be claimed.
+
+Each preparation has its own `NOW_FLOW_SETUP_TIMEOUT` budget starting at
+reservation. Connection preparation consumes sockets, TLS handshake work and Portal
+connection permits. Once authenticated, a standby releases its
+pre-authentication permit. Business Flow permits and logical traffic accounting
+begin only with the normal Flow lifecycle.
+
+Standbys expire after `min(27s, hs - max(500ms, hs / 10))`, where `hs` is the
+Vector's effective `NOW_HANDSHAKE_TIMEOUT`. If the margin is at least `hs`,
+the lifetime is `hs / 2`. The TTL starts after AuthFrame flush and no longer
+applies after claim. Disconnected, expired and unexpected-response standbys
+are discarded. Normal retirement attempts TLS close_notify with a bounded
+wait. Failed preparations back off from 3s to 30s, doubling up to the cap.
+Successful preparation resets the backoff. Subsequent real demand can
+refill after the cooldown.
+
+If a claimed connection returns INVALID_REQUEST, Vector may retry the Request
+once on a cold TLS connection within the original Flow setup deadline. Other
+setup errors end the attempt without replay. A transport failure or timeout
+during setup on a claimed connection discards the remaining ready inventory;
+ongoing preparation continues. Service shutdown cancels and reclaims pending
+preparations and standbys.
 
 ## Monitor Egress
 

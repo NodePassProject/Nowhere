@@ -107,14 +107,17 @@ When wire bytes change, update the specification, vectors and codec tests togeth
 | Authentication | ALPN, role and transport mismatch; fresh/resumed replay; pre-authentication admission, zero linger through Vector AuthFrame validation and post-authentication windows |
 | Forwarding | TLS/QUIC × direct/SOCKS5/Egress × TCP/UDP, IPv4/IPv6, Morph, multi-target Associations and concurrent Vectors |
 | Lifetime | Half-close, handshake/authentication/registration cancellation, setup deadlines/cancellation, idle timeout, UDP control FIN/reset/stop, late DATAGRAMs and bounded drain |
+| [Vector TLS Ember](operations.md#vector-tls-ember) | Demand credit, bounded shared inventory, post-flush refill, FIFO claim, TTL, setup deadline and replay boundaries, backoff, cancellation and connection permits |
 | [Egress](egress.md#validation) | Mixed-carrier FIFO, ACCEPTED/BUSY, offline waiting, Hydra growth and decay, TTL, claim races, reconnect and cleanup |
 | Configuration | Role-specific endpoint carrier counts and families, URL parsing, conflicts, effective configuration and explicit bind failure |
 | Telemetry | Known-byte counters, ownership counts, passive snapshots, ignored input, EOF and write timeout cleanup |
 | IPC | Frame/client limits, permissions, identity/incarnation checks, PID reuse and namespace isolation |
 
 TLS standby tests use short internal runtime durations through the production
-lifecycle paths; production standby TTL remains fixed at 120 seconds. They do
-not require a simulated clock or additional dependency features.
+lifecycle paths. Egress standby TTL remains fixed at 120 seconds; Ember derives
+its TTL from the Vector handshake timeout with a 27-second cap. Algorithm tests
+use explicit monotonic timestamps. These tests require no simulated clock or
+additional dependency features.
 
 A change to a resource owner must cover failure and cancellation as well as
 success. Assert that active counts and permits are released once. Parser mutation
@@ -139,7 +142,7 @@ distributions rather than a single best value:
 
 | Measurement | Required context |
 |---|---|
-| Flow setup | First connection versus reused QUIC connection; TLS opens one connection per Flow |
+| Flow setup | Cold TLS versus Ember claim, first QUIC Flow versus reused QUIC connection; include preparation cost and miss rate |
 | TCP throughput | Payload size, concurrency, direction and elapsed interval |
 | UDP PPS/loss | Packet size, offered rate, fragmentation, delivery interval and receive timeout |
 | Resources | CPU, idle/peak RSS, tasks, descriptors and values after cleanup |
