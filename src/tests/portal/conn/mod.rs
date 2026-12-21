@@ -5,6 +5,7 @@
 
 mod auth;
 mod egress;
+mod ember;
 mod flow;
 mod prehello;
 mod udp;
