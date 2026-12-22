@@ -3,8 +3,9 @@
 
 //! Directional Morph masking for asynchronous TCP streams.
 
+use std::io::IoSlice;
 use std::pin::Pin;
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, ready};
 use std::{fmt, io};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
@@ -58,6 +59,14 @@ impl RecordState {
             self.header_len = 0;
             self.payload_left = u16::from_be_bytes([self.header[3], self.header[4]]) as usize;
             self.skip_payload = self.header[..3] == [23, 3, 3] && self.payload_left <= 18432;
+        }
+    }
+
+    fn advance_written(&mut self, mut written: &[u8]) {
+        while !written.is_empty() {
+            let (span, _) = self.span(written.len());
+            self.advance(&written[..span]);
+            written = &written[span..];
         }
     }
 
@@ -267,11 +276,7 @@ impl<S: AsyncWrite + MorphWriteReady + Unpin> AsyncWrite for MorphTcpStream<S> {
         }
         let count = usize::try_from(remaining.min(input.len() as u64))
             .expect("count is bounded by usize input length");
-        match this.inner.poll_morph_write_ready(cx) {
-            Poll::Ready(Ok(())) => {}
-            Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
-            Poll::Pending => return Poll::Pending,
-        }
+        ready!(this.inner.poll_morph_write_ready(cx))?;
         let state = this.morph.as_mut().unwrap();
         if state.write_buffer.len() < count {
             state.write_buffer.resize(count, 0);
@@ -294,12 +299,7 @@ impl<S: AsyncWrite + MorphWriteReady + Unpin> AsyncWrite for MorphTcpStream<S> {
                     if n == count {
                         state.write_record = next_record;
                     } else {
-                        let mut written = &input[..n];
-                        while !written.is_empty() {
-                            let (span, _) = record.span(written.len());
-                            record.advance(&written[..span]);
-                            written = &written[span..];
-                        }
+                        record.advance_written(&input[..n]);
                     }
                     state.write_offset += n as u64;
                     Poll::Ready(Ok(n))
@@ -328,6 +328,89 @@ impl<S: AsyncWrite + MorphWriteReady + Unpin> AsyncWrite for MorphTcpStream<S> {
                 Poll::Pending
             }
         }
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+            && self
+                .morph
+                .as_ref()
+                .is_some_and(|state| state.write_record.is_some())
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        inputs: &[IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        let mut inputs = inputs.iter().filter(|input| !input.is_empty());
+        let Some(first) = inputs.next() else {
+            return Poll::Ready(Ok(0));
+        };
+        let this = self.as_mut().get_mut();
+        let Some(state) = this.morph.as_mut() else {
+            return self.poll_write(cx, first);
+        };
+        let Some(record) = &mut state.write_record else {
+            return self.poll_write(cx, first);
+        };
+        if record.header_len != 0 || record.payload_left != 0 || !this.inner.is_write_vectored() {
+            return self.poll_write(cx, first);
+        }
+
+        let remaining = state
+            .write_cipher
+            .limit()
+            .saturating_sub(state.write_offset);
+        let mut records = [&[][..]; 4];
+        let mut total = 0;
+        let mut count = 0;
+        for input in std::iter::once(first).chain(inputs).take(records.len()) {
+            if input.len() < 5 || input.len() as u64 > remaining - total as u64 {
+                break;
+            }
+            let mut record = RecordState::default();
+            record.advance(&input[..5]);
+            if !record.skip_payload || record.payload_left != input.len() - 5 {
+                break;
+            }
+            records[count] = input;
+            count += 1;
+            total += input.len();
+        }
+        if count < 2 {
+            return self.poll_write(cx, first);
+        }
+        let records = &records[..count];
+        ready!(this.inner.poll_morph_write_ready(cx))?;
+        let mut headers = [[0u8; 5]; 4];
+        let mut output = [IoSlice::new(&[]); 8];
+        let mut offset = state.write_offset;
+        for (i, (header, input)) in headers.iter_mut().zip(records).enumerate() {
+            state.write_cipher.try_seek(offset)?;
+            state
+                .write_cipher
+                .try_apply_keystream_b2b(&input[..5], header)?;
+            output[2 * i] = IoSlice::new(header);
+            output[2 * i + 1] = IoSlice::new(&input[5..]);
+            offset += input.len() as u64;
+        }
+        let n = ready!(Pin::new(&mut this.inner).poll_write_vectored(cx, &output[..count * 2]))?;
+        if n == 0 {
+            return Poll::Ready(Err(io::ErrorKind::WriteZero.into()));
+        }
+        if n != total {
+            let mut left = n;
+            for input in records {
+                if left < input.len() {
+                    record.advance_written(&input[..left]);
+                    break;
+                }
+                left -= input.len();
+            }
+        }
+        state.write_offset += n as u64;
+        Poll::Ready(Ok(n))
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {

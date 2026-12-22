@@ -762,3 +762,256 @@ async fn core_skipped_payload_still_exhausts_the_stream() {
         assert!(client.write(&[2]).await.is_err());
     }
 }
+
+struct VectoredWriter {
+    inner: PendingWriteStream,
+    slices: Vec<(usize, usize)>,
+}
+
+impl AsyncWrite for VectoredWriter {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        input: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, input)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        true
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        inputs: &[IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        self.slices = inputs
+            .iter()
+            .map(|s| (s.as_ptr() as usize, s.len()))
+            .collect();
+        let bytes: Vec<_> = inputs.iter().flat_map(|s| s.iter().copied()).collect();
+        Pin::new(&mut self.inner).poll_write(cx, &bytes)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl MorphWriteReady for VectoredWriter {
+    fn poll_morph_write_ready(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.inner.poll_morph_write_ready(cx)
+    }
+}
+
+impl AsyncRead for VectoredWriter {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        _: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Poll::Pending
+    }
+}
+
+fn vectored_stream(
+    cipher: MorphCipher,
+    outcomes: VecDeque<WriteOutcome>,
+) -> (MorphTcpStream<VectoredWriter>, MorphKeys) {
+    let mut keys = MorphKeys::derive(b"shared");
+    keys.grade = MorphGrade::Core;
+    keys.cipher = cipher;
+    let inner = VectoredWriter {
+        inner: PendingWriteStream {
+            ready: Arc::new(AtomicBool::new(true)),
+            writes: Arc::new(AtomicUsize::new(0)),
+            written: Arc::new(std::sync::Mutex::new(Vec::new())),
+            outcomes: std::sync::Mutex::new(outcomes),
+        },
+        slices: Vec::new(),
+    };
+    (
+        MorphTcpStream::initialized_for_test(inner, &keys, [17; NONCE_LEN], true),
+        keys,
+    )
+}
+
+#[test]
+fn core_vectored_borrows_payload_and_caps_batch() {
+    for cipher in [MorphCipher::Aes, MorphCipher::ChaCha] {
+        let (mut stream, keys) = vectored_stream(cipher, VecDeque::new());
+        let records = [[23, 3, 3, 0, 2, 1, 2]; 5];
+        let mut inputs = vec![IoSlice::new(&[])];
+        inputs.extend(records.iter().map(|r| IoSlice::new(r)));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(stream.is_write_vectored());
+        assert!(matches!(
+            Pin::new(&mut stream).poll_write_vectored(&mut cx, &inputs),
+            Poll::Ready(Ok(28))
+        ));
+        assert_eq!(stream.inner.inner.writes.load(Ordering::Relaxed), 1);
+        assert_eq!(stream.inner.slices.len(), 8);
+        for (s, r) in stream.inner.slices.iter().skip(1).step_by(2).zip(&records) {
+            assert_eq!(*s, (r[5..].as_ptr() as usize, 2));
+        }
+        assert!(stream.morph.as_ref().unwrap().write_buffer.is_empty());
+        let mut expected = records[..4].concat();
+        RecordState::default()
+            .apply(
+                &mut TcpCipher::new(cipher, &keys.tcp_c2s, &[17; NONCE_LEN]),
+                0,
+                &mut expected,
+                false,
+            )
+            .unwrap();
+        assert_eq!(*stream.inner.inner.written.lock().unwrap(), expected);
+    }
+}
+
+#[test]
+fn core_vectored_short_writes_commit_only_accepted_prefix() {
+    for cipher in [MorphCipher::Aes, MorphCipher::ChaCha] {
+        for accepted in 1..14 {
+            let (mut stream, keys) = vectored_stream(
+                cipher,
+                VecDeque::from([
+                    WriteOutcome::Pending,
+                    WriteOutcome::Error(io::ErrorKind::Interrupted),
+                    WriteOutcome::Accept(0),
+                    WriteOutcome::Accept(accepted),
+                ]),
+            );
+            let abandoned = [23, 3, 3, 0, 1, 99];
+            let records = [[23, 3, 3, 0, 2, 1, 2], [23, 3, 3, 0, 2, 3, 4]];
+            let inputs = records.each_ref().map(|r| IoSlice::new(r));
+            let mut cx = Context::from_waker(Waker::noop());
+            stream.inner.inner.ready.store(false, Ordering::Relaxed);
+            assert!(
+                Pin::new(&mut stream)
+                    .poll_write_vectored(&mut cx, &inputs)
+                    .is_pending()
+            );
+            assert_eq!(stream.inner.inner.writes.load(Ordering::Relaxed), 0);
+            stream.inner.inner.ready.store(true, Ordering::Relaxed);
+            assert!(
+                Pin::new(&mut stream)
+                    .poll_write_vectored(&mut cx, &[IoSlice::new(&abandoned); 2])
+                    .is_pending()
+            );
+            for kind in [io::ErrorKind::Interrupted, io::ErrorKind::WriteZero] {
+                assert!(
+                    matches!(Pin::new(&mut stream).poll_write_vectored(&mut cx, &inputs), Poll::Ready(Err(e)) if e.kind() == kind)
+                );
+                assert_eq!(stream.morph.as_ref().unwrap().write_offset, 0);
+            }
+            assert!(
+                matches!(Pin::new(&mut stream).poll_write_vectored(&mut cx, &inputs), Poll::Ready(Ok(n)) if n == accepted)
+            );
+            let mut expected = records.concat();
+            expected.truncate(accepted);
+            let retry = [23, 3, 3, 0, 1, 42];
+            let count = if accepted == records[0].len() { 2 } else { 1 };
+            assert!(matches!(
+                Pin::new(&mut stream).poll_write_vectored(&mut cx, &[IoSlice::new(&retry); 2]),
+                Poll::Ready(Ok(n)) if n == count * retry.len()
+            ));
+            expected.extend_from_slice(&retry.repeat(count));
+            assert_eq!(
+                stream.morph.as_ref().unwrap().write_offset,
+                expected.len() as u64
+            );
+            RecordState::default()
+                .apply(
+                    &mut TcpCipher::new(cipher, &keys.tcp_c2s, &[17; NONCE_LEN]),
+                    0,
+                    &mut expected,
+                    false,
+                )
+                .unwrap();
+            assert_eq!(*stream.inner.inner.written.lock().unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+fn vectored_writes_require_core_and_inner_support() {
+    let record = [23, 3, 3, 0, 2, 1, 2];
+    let inputs = [
+        IoSlice::new(&[]),
+        IoSlice::new(&record),
+        IoSlice::new(&record),
+    ];
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut check = |stream: &mut (dyn AsyncWrite + Unpin)| {
+        assert!(!stream.is_write_vectored());
+        assert!(matches!(
+            Pin::new(stream).poll_write_vectored(&mut cx, &inputs),
+            Poll::Ready(Ok(7))
+        ));
+    };
+    let (stream, mut keys) = vectored_stream(MorphCipher::Aes, VecDeque::new());
+    keys.grade = MorphGrade::Full;
+    let mut full = MorphTcpStream::initialized_for_test(stream.inner, &keys, [17; NONCE_LEN], true);
+    check(&mut full);
+    assert!(full.inner.slices.is_empty());
+    let mut off = MorphTcpStream {
+        inner: full.inner,
+        morph: None,
+    };
+    check(&mut off);
+    assert!(off.inner.slices.is_empty());
+    let (stream, _) = vectored_stream(MorphCipher::Aes, VecDeque::new());
+    let mut scalar = MorphTcpStream {
+        inner: stream.inner.inner,
+        morph: stream.morph,
+    };
+    check(&mut scalar);
+}
+
+#[test]
+fn core_vectored_falls_back_for_mixed_records_and_limits() {
+    let record = [23, 3, 3, 0, 2, 1, 2];
+    let handshake = [22, 3, 3, 0, 2, 1, 2];
+    let mut cx = Context::from_waker(Waker::noop());
+    for cipher in [MorphCipher::Aes, MorphCipher::ChaCha] {
+        for (second, remaining) in [(&handshake[..], 30), (&record[..3], 30), (&record[..], 10)] {
+            let (mut stream, _) = vectored_stream(cipher, VecDeque::new());
+            let state = stream.morph.as_mut().unwrap();
+            state.write_offset = state.write_cipher.limit() - remaining;
+            assert!(matches!(
+                Pin::new(&mut stream)
+                    .poll_write_vectored(&mut cx, &[IoSlice::new(&record), IoSlice::new(second)]),
+                Poll::Ready(Ok(7))
+            ));
+            assert!(stream.inner.slices.is_empty());
+        }
+        let (mut stream, _) = vectored_stream(cipher, VecDeque::new());
+        let state = stream.morph.as_mut().unwrap();
+        state.write_offset = state.write_cipher.limit() - 14;
+        let inputs = [
+            IoSlice::new(&record),
+            IoSlice::new(&[]),
+            IoSlice::new(&record),
+            IoSlice::new(&record),
+        ];
+        assert!(matches!(
+            Pin::new(&mut stream).poll_write_vectored(&mut cx, &inputs),
+            Poll::Ready(Ok(14))
+        ));
+        assert_eq!(stream.inner.slices.len(), 4);
+        assert!(matches!(
+            Pin::new(&mut stream).poll_write_vectored(&mut cx, &inputs[1..2]),
+            Poll::Ready(Ok(0))
+        ));
+        assert!(matches!(
+            Pin::new(&mut stream).poll_write_vectored(&mut cx, &inputs),
+            Poll::Ready(Err(_))
+        ));
+        assert_eq!(stream.inner.inner.writes.load(Ordering::Relaxed), 1);
+    }
+}
