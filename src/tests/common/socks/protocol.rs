@@ -105,3 +105,45 @@ fn udp_rejects_fragment_reserved_truncation_and_oversize() {
     packet.resize(3 + UDP_PACKET_MAX + 1, 0);
     assert!(unwrap_socks_datagram(&packet).is_none());
 }
+
+#[tokio::test]
+async fn replies_preserve_address_bytes_ports_and_status() {
+    for (address, reply, expected) in [
+        (
+            SocksAddress::unspecified(),
+            REPLY_GENERAL_FAILURE,
+            &[5, 1, 0, 1, 0, 0, 0, 0, 0, 0][..],
+        ),
+        (
+            SocksAddress::Ip("127.0.0.1:12345".parse().unwrap()),
+            REPLY_SUCCEEDED,
+            &[5, 0, 0, 1, 127, 0, 0, 1, 0x30, 0x39],
+        ),
+        (
+            SocksAddress::Ip("[::1]:0".parse().unwrap()),
+            REPLY_SUCCEEDED,
+            &[
+                5, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
+            ],
+        ),
+        (
+            SocksAddress::Ip("[2001:db8::1]:54321".parse().unwrap()),
+            REPLY_SUCCEEDED,
+            &[
+                5, 0, 0, 4, 0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0xd4, 0x31,
+            ],
+        ),
+        (
+            SocksAddress::Domain("Example.test".into(), 53),
+            REPLY_SUCCEEDED,
+            b"\x05\0\0\x03\x0cExample.test\0\x35",
+        ),
+    ] {
+        let (mut sender, mut receiver) = tokio::io::duplex(256);
+        write_reply(&mut sender, reply, &address).await.unwrap();
+        sender.shutdown().await.unwrap();
+        let mut actual = Vec::new();
+        receiver.read_to_end(&mut actual).await.unwrap();
+        assert_eq!(actual, expected);
+    }
+}

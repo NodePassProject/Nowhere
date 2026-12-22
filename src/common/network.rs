@@ -80,12 +80,41 @@ pub(crate) async fn dial_tcp_with_policy(
     timeout: Duration,
     family: AddressFamily,
 ) -> Result<TcpStream> {
+    dial_tcp_address(policy, target, timeout, family, || target.to_owned()).await
+}
+
+pub(crate) async fn dial_tcp_domain(
+    policy: &DialPolicy,
+    host: &str,
+    port: u16,
+    timeout: Duration,
+) -> Result<TcpStream> {
+    dial_tcp_address(policy, (host, port), timeout, AddressFamily::Any, || {
+        format!("{host}:{port}")
+    })
+    .await
+}
+
+async fn dial_tcp_address(
+    policy: &DialPolicy,
+    target: impl tokio::net::ToSocketAddrs,
+    timeout: Duration,
+    family: AddressFamily,
+    describe: impl FnOnce() -> String,
+) -> Result<TcpStream> {
     let connect = async {
         let addrs = lookup_host(target).await.with_context(|| {
-            format!("common::util::dial_tcp_from_local_ip: failed to resolve target: {target}")
+            format!(
+                "common::util::dial_tcp_from_local_ip: failed to resolve target: {}",
+                describe()
+            )
         })?;
 
-        connect_tcp_candidates(policy, filter_addrs_for_family(addrs, policy, family)).await
+        connect_tcp_candidates(
+            policy,
+            addrs.filter(|addr| policy.accepts(addr.ip()) && family.accepts(addr.ip())),
+        )
+        .await
     };
 
     tokio::time::timeout(timeout, connect)
@@ -95,7 +124,7 @@ pub(crate) async fn dial_tcp_with_policy(
 
 async fn connect_tcp_candidates(
     policy: &DialPolicy,
-    addresses: Vec<SocketAddr>,
+    addresses: impl IntoIterator<Item = SocketAddr>,
 ) -> Result<TcpStream> {
     let mut last_err = None;
     for address in addresses {

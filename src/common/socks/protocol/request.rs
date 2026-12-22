@@ -63,11 +63,26 @@ pub(crate) async fn write_reply<S>(stream: &mut S, reply: u8, address: &SocksAdd
 where
     S: AsyncWrite + Unpin,
 {
-    let mut message = Vec::with_capacity(25);
-    message.extend_from_slice(&[SOCKS_VERSION, reply, 0]);
-    encode_address(&mut message, address)?;
+    let mut stack = [0u8; 22];
+    let mut domain = Vec::new();
+    let header = [SOCKS_VERSION, reply, 0];
+    let message = match address {
+        SocksAddress::Ip(_) => {
+            stack[..3].copy_from_slice(&header);
+            let mut output = &mut stack[3..];
+            encode_address(&mut output, address)?;
+            let len = 22 - output.len();
+            &stack[..len]
+        }
+        SocksAddress::Domain(_, _) => {
+            domain.reserve(25);
+            domain.extend_from_slice(&header);
+            encode_address(&mut domain, address)?;
+            &domain
+        }
+    };
     stream
-        .write_all(&message)
+        .write_all(message)
         .await
         .context("common::socks::write_reply: failed to write reply")
 }

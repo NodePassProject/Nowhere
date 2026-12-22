@@ -9,8 +9,10 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use tokio::net::{TcpStream, lookup_host};
 
-use crate::common::network::{connect_tcp_addr, connect_udp_addr, filter_addrs_for_family};
-use crate::common::{AddressFamily, DialPolicy, dial_tcp_with_policy};
+use crate::common::network::{
+    connect_tcp_addr, connect_udp_addr, dial_tcp_domain, filter_addrs_for_family,
+};
+use crate::common::{AddressFamily, DialPolicy};
 use crate::protocol::Target;
 
 use super::config::{SocksConfig, format_host_port};
@@ -43,14 +45,8 @@ impl OutboundDialer {
                 )
                 .await
                 .context("common::socks::OutboundDialer::dial_tcp: dial timeout")?,
-                Target::Domain { .. } => {
-                    dial_tcp_with_policy(
-                        &self.dial_policy,
-                        &target.to_string(),
-                        timeout,
-                        AddressFamily::Any,
-                    )
-                    .await
+                Target::Domain { host, port } => {
+                    dial_tcp_domain(&self.dial_policy, host, *port, timeout).await
                 }
             };
         };
@@ -167,12 +163,11 @@ async fn resolve_relay(relay: &SocksAddress, policy: &DialPolicy) -> Result<Sock
                 bail!("common::socks::resolve_relay: proxy returned zero relay port");
             }
             let endpoint = format_host_port(host, *port);
-            let addrs = lookup_host(endpoint.as_str())
+            let mut addrs = lookup_host(endpoint.as_str())
                 .await
                 .context("common::socks::resolve_relay: failed to resolve relay endpoint")?;
-            filter_addrs_for_family(addrs, policy, AddressFamily::Any)
-                .into_iter()
-                .next()
+            addrs
+                .find(|addr| policy.accepts(addr.ip()))
                 .ok_or_else(|| anyhow!("common::socks::resolve_relay: no matching relay address"))
         }
     }

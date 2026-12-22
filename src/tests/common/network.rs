@@ -162,3 +162,19 @@ async fn failed_explicit_source_tries_the_other_family_without_auto_fallback() {
     };
     assert!(connect_tcp_candidates(&policy, vec![target]).await.is_err());
 }
+
+#[tokio::test]
+async fn direct_domain_dial_accepts_host_port_and_filters_candidates() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let dialer = crate::common::OutboundDialer::new("127.0.0.1".into(), None);
+    let target = crate::protocol::Target::domain("localhost", address.port()).unwrap();
+    let stream = dialer
+        .dial_tcp_target(&target, Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(stream.peer_addr().unwrap(), address);
+    assert_eq!(stream.local_addr().unwrap().ip(), address.ip());
+    let (_, peer) = listener.accept().await.unwrap();
+    assert_eq!(peer.ip(), address.ip());
+}

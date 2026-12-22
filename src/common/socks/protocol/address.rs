@@ -6,29 +6,30 @@
 use std::net::{IpAddr, SocketAddr};
 
 use anyhow::{Result, bail};
+use bytes::BufMut;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::{ADDRESS_DOMAIN, ADDRESS_IPV4, ADDRESS_IPV6, SocksAddress};
 
-pub(crate) fn encode_address(buffer: &mut Vec<u8>, address: &SocksAddress) -> Result<()> {
+pub(crate) fn encode_address(buffer: &mut impl BufMut, address: &SocksAddress) -> Result<()> {
     match address {
         SocksAddress::Ip(SocketAddr::V4(address)) => {
-            buffer.push(ADDRESS_IPV4);
-            buffer.extend_from_slice(&address.ip().octets());
-            buffer.extend_from_slice(&address.port().to_be_bytes());
+            buffer.put_u8(ADDRESS_IPV4);
+            buffer.put_slice(&address.ip().octets());
+            buffer.put_slice(&address.port().to_be_bytes());
         }
         SocksAddress::Ip(SocketAddr::V6(address)) => {
-            buffer.push(ADDRESS_IPV6);
-            buffer.extend_from_slice(&address.ip().octets());
-            buffer.extend_from_slice(&address.port().to_be_bytes());
+            buffer.put_u8(ADDRESS_IPV6);
+            buffer.put_slice(&address.ip().octets());
+            buffer.put_slice(&address.port().to_be_bytes());
         }
         SocksAddress::Domain(host, port) => {
             if host.is_empty() || host.len() > u8::MAX as usize || !host.is_ascii() {
                 bail!("common::socks::encode_address: invalid domain");
             }
-            buffer.extend_from_slice(&[ADDRESS_DOMAIN, host.len() as u8]);
-            buffer.extend_from_slice(host.as_bytes());
-            buffer.extend_from_slice(&port.to_be_bytes());
+            buffer.put_slice(&[ADDRESS_DOMAIN, host.len() as u8]);
+            buffer.put_slice(host.as_bytes());
+            buffer.put_slice(&port.to_be_bytes());
         }
     }
     Ok(())
