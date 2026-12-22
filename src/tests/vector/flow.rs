@@ -91,3 +91,63 @@ async fn half_close_returns_its_buffer_before_shutdown_and_cancel_returns_the_ot
         0
     );
 }
+
+#[tokio::test]
+async fn stream_relay_keeps_upload_open_after_download_half_close() {
+    let vector = VectorRuntime::new(
+        Url::parse("vector://0123456789abcdef0123456789abcdef@127.0.0.1:9?in=127.0.0.1:1080")
+            .unwrap(),
+        Logger,
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (server, _) = listener.accept().await.unwrap();
+    let (stream, mut peer) = tokio::io::duplex(64);
+    let (reader, writer) = tokio::io::split(stream);
+    let tunnel = TcpTunnel::new(
+        Box::pin(reader),
+        Box::pin(writer),
+        Carrier::TlsTcp,
+        TcpTunnelGuard { _flow: None },
+        None,
+    );
+    let task = tokio::spawn(relay_tcp(vector.inner.clone(), server, tunnel));
+    tokio::time::timeout(Duration::from_secs(2), async {
+        client.write_all(b"before").await.unwrap();
+        let mut initial = [0; 6];
+        peer.read_exact(&mut initial).await.unwrap();
+        assert_eq!(&initial, b"before");
+        peer.write_all(b"reply").await.unwrap();
+        peer.shutdown().await.unwrap();
+        let mut reply = Vec::new();
+        client.read_to_end(&mut reply).await.unwrap();
+        assert_eq!(reply, b"reply");
+        assert_eq!(vector.inner.buffers.cached_tcp_buffers(), 1);
+        assert!(!task.is_finished());
+
+        client.write_all(b"later").await.unwrap();
+        client.shutdown().await.unwrap();
+        let mut upload = Vec::new();
+        peer.read_to_end(&mut upload).await.unwrap();
+        assert_eq!(upload, b"later");
+        task.await.unwrap().unwrap();
+    })
+    .await
+    .unwrap();
+    assert_eq!(vector.inner.buffers.cached_tcp_buffers(), 2);
+    assert_eq!(
+        vector.inner.stats.tcp_upload_bytes.load(Ordering::Relaxed),
+        11
+    );
+    assert_eq!(
+        vector
+            .inner
+            .stats
+            .tcp_download_bytes
+            .load(Ordering::Relaxed),
+        5
+    );
+}

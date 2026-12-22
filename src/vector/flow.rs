@@ -201,11 +201,11 @@ pub(crate) async fn open_tcp(
 
 pub(in crate::vector) async fn relay_tcp(
     vector: Arc<VectorInner>,
-    client: TcpStream,
+    mut client: TcpStream,
     mut tunnel: TcpTunnel,
 ) -> Result<()> {
     {
-        let (mut client_read, mut client_write) = client.into_split();
+        let (mut client_read, mut client_write) = client.split();
         let client_to_portal = async {
             let mut buffer = vector.buffers.get_tcp_buffer();
             loop {
