@@ -52,7 +52,15 @@ impl UdpTunnelReceiver {
         &mut self,
         payload: &mut Vec<u8>,
     ) -> Result<Option<ReceivedUdpPacket>> {
-        while let Some(packet) = self.recv_body(payload).await? {
+        self.recv_into_with_prefix(payload, 0).await
+    }
+
+    pub(in crate::vector) async fn recv_into_with_prefix(
+        &mut self,
+        payload: &mut Vec<u8>,
+        prefix_len: usize,
+    ) -> Result<Option<ReceivedUdpPacket>> {
+        while let Some(packet) = self.recv_body_with_prefix(payload, prefix_len).await? {
             if decode_target_ref(packet.payload(payload)).is_err() {
                 continue;
             }
@@ -70,14 +78,22 @@ impl UdpTunnelReceiver {
         &mut self,
         payload: &mut Vec<u8>,
     ) -> Result<Option<ReceivedUdpPacket>> {
+        self.recv_body_with_prefix(payload, 0).await
+    }
+
+    async fn recv_body_with_prefix(
+        &mut self,
+        payload: &mut Vec<u8>,
+        prefix_len: usize,
+    ) -> Result<Option<ReceivedUdpPacket>> {
         tokio::select! {
             biased;
             _ = self.cancel.cancelled() => Ok(None),
             packet = async {
                 match &mut self.transport {
                     UdpReceiveTransport::Stream { reader, framing } => {
-                        Ok(framing.read_packet(reader, payload).await?
-                            .map(|size| ReceivedUdpPacket::Buffered(0..size)))
+                        Ok(framing.read_packet(reader, payload, prefix_len).await?
+                            .map(|size| ReceivedUdpPacket::Buffered(prefix_len..prefix_len + size)))
                     }
                     UdpReceiveTransport::Quic(datagrams) => {
                         Ok(datagrams.recv().await.map(ReceivedUdpPacket::Owned))

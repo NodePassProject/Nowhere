@@ -13,7 +13,8 @@ use bytes::Bytes;
 use tokio::io::{BufWriter, DuplexStream, duplex};
 use tokio::time::timeout;
 
-use crate::protocol::test_support::read_udp_packet;
+use crate::protocol::Target;
+use crate::protocol::test_support::{addressed_datagram, read_udp_packet};
 use crate::transport::Stats;
 
 use super::*;
@@ -153,10 +154,70 @@ async fn invalid_quic_body_releases_budget_before_next_valid_packet() {
         account: false,
         cancel: tokio_util::sync::CancellationToken::new(),
     };
-    let packet = receiver.recv_into(&mut Vec::new()).await.unwrap().unwrap();
+    let mut buffer = Vec::new();
+    let packet = receiver
+        .recv_into_with_prefix(&mut buffer, 3)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(buffer.capacity(), 0);
     assert_eq!(packet.payload(&[]), valid);
     assert_eq!(budget.available_permits(), 2);
     assert_eq!(receiver.stats.udp_download_bytes.load(Ordering::Relaxed), 0);
     drop(packet);
     assert_eq!(budget.available_permits(), 9);
+}
+
+#[tokio::test]
+async fn prefixed_stream_receive_validates_and_accounts_only_the_addressed_body() {
+    let (reader, mut writer) = duplex(128 * 1024);
+    let mut receiver = UdpTunnelReceiver {
+        transport: UdpReceiveTransport::Stream {
+            reader: Box::pin(reader),
+            framing: Default::default(),
+        },
+        stats: Arc::new(Stats::default()),
+        account: true,
+        cancel: tokio_util::sync::CancellationToken::new(),
+    };
+    let mut buffer = Vec::new();
+    let target = Target::domain("Sender.test", 53).unwrap();
+    let mut total = 0;
+    for size in [UDP_PACKET_MAX - target.encoded_len().unwrap(), 0, 5] {
+        let body = addressed_datagram(&target, &vec![42; size]);
+        write_udp_packet(&mut writer, &[]).await.unwrap();
+        write_udp_packet(&mut writer, &[3, 1, b'-', 0, 53])
+            .await
+            .unwrap();
+        write_udp_packet(&mut writer, &body).await.unwrap();
+        let packet = receiver
+            .recv_into_with_prefix(&mut buffer, 3)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(&packet, ReceivedUdpPacket::Buffered(range) if *range == (3..3 + body.len()))
+        );
+        assert_eq!(packet.payload(&buffer), body);
+        assert_eq!(packet.payload(&buffer).as_ptr(), buffer[3..].as_ptr());
+        assert_eq!(packet.len(), body.len());
+        assert!(buffer.capacity() <= UDP_PACKET_MAX + 3);
+        total += body.len() as u64;
+        assert_eq!(
+            receiver.stats.udp_download_bytes.load(Ordering::Relaxed),
+            total
+        );
+    }
+    receiver.cancel.cancel();
+    assert!(
+        receiver
+            .recv_into_with_prefix(&mut buffer, 3)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        receiver.stats.udp_download_bytes.load(Ordering::Relaxed),
+        total
+    );
 }

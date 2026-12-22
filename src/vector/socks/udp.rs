@@ -19,7 +19,7 @@ use crate::common::{
 };
 use crate::transport::get_udp_buffer;
 use crate::vector::VectorInner;
-use crate::vector::udp_flow::{UdpTunnel, open_udp};
+use crate::vector::udp_flow::{ReceivedUdpPacket, UdpTunnel, open_udp};
 
 pub(super) async fn run_udp_association(
     vector: Arc<VectorInner>,
@@ -159,13 +159,21 @@ async fn relay_udp(
     let download = async {
         let mut inbound = Vec::new();
         let mut packet = Vec::new();
-        while let Some(datagram) = recv.recv_into(&mut inbound).await? {
-            let body = datagram.payload(&inbound);
+        while let Some(datagram) = recv.recv_into_with_prefix(&mut inbound, 3).await? {
             if let Some(rate) = &vector.rate_limiter {
-                rate.wait_write(body.len() as i64).await;
+                rate.wait_write(datagram.len() as i64).await;
             }
-            wrap_socks_datagram(&mut packet, body);
-            if socket.send_to(&packet, endpoint).await.is_ok() {
+            let reply = match &datagram {
+                ReceivedUdpPacket::Buffered(range) => {
+                    inbound[..range.start].fill(0);
+                    &inbound[..range.end]
+                }
+                ReceivedUdpPacket::Owned(bytes) => {
+                    wrap_socks_datagram(&mut packet, &bytes.payload);
+                    &packet
+                }
+            };
+            if socket.send_to(reply, endpoint).await.is_ok() {
                 activity.notify_one();
             }
         }

@@ -6,6 +6,7 @@
 use anyhow::{Context, Result, bail};
 use tokio::io::AsyncReadExt;
 
+use crate::protocol::UDP_PACKET_MAX;
 use crate::transport::reserve_bounded;
 
 use super::BoxReader;
@@ -23,6 +24,7 @@ impl UotReadState {
         &mut self,
         reader: &mut BoxReader,
         payload: &mut Vec<u8>,
+        prefix_len: usize,
     ) -> Result<Option<usize>> {
         while self.header_read != self.header.len() {
             let read = reader
@@ -42,11 +44,15 @@ impl UotReadState {
         let payload_len = *self
             .payload_len
             .get_or_insert_with(|| u16::from_be_bytes(self.header) as usize);
-        reserve_bounded(payload, payload_len, u16::MAX as usize);
-        payload.resize(payload_len, 0);
+        reserve_bounded(
+            payload,
+            prefix_len + payload_len,
+            prefix_len + UDP_PACKET_MAX,
+        );
+        payload.resize(prefix_len + payload_len, 0);
         while self.payload_read != payload_len {
             let read = reader
-                .read(&mut payload[self.payload_read..])
+                .read(&mut payload[prefix_len + self.payload_read..])
                 .await
                 .context("vector::udp_flow::UotReadState: failed to read packet payload")?;
             if read == 0 {

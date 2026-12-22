@@ -9,7 +9,9 @@ use tokio::net::TcpListener;
 use url::Url;
 
 use crate::common::{Logger, encode_udp_packet_into};
-use crate::vector::VectorRuntime as Vector;
+use crate::protocol::test_support::{addressed_datagram, read_udp_packet};
+use crate::protocol::{Target, write_udp_packet};
+use crate::vector::{TcpTunnelGuard, VectorRuntime as Vector};
 
 use super::*;
 
@@ -151,4 +153,65 @@ async fn idle_association_exits_on_control_close_and_cancellation() {
             4 * 1024 * 1024
         );
     }
+}
+
+#[tokio::test]
+async fn stream_relay_sends_socks_header_and_original_domain_body() {
+    let vector = Vector::new(
+        Url::parse("vector://0123456789abcdef0123456789abcdef@127.0.0.1:9?in=127.0.0.1:1080")
+            .unwrap(),
+        Logger,
+    )
+    .unwrap();
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let local = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = local.local_addr().unwrap();
+    let source = socket.local_addr().unwrap();
+    let (stream, mut peer) = tokio::io::duplex(128 * 1024);
+    let (reader, writer) = tokio::io::split(stream);
+    let stats = vector.inner.stats.clone();
+    let mut tunnel = UdpTunnel::stream(
+        Box::pin(reader),
+        Box::pin(writer),
+        TcpTunnelGuard { _flow: None },
+        stats.clone(),
+        true,
+        Duration::from_secs(1),
+    );
+    let cancel = tunnel.cancellation();
+    let body = addressed_datagram(&Target::domain("Server.test", 53).unwrap(), b"");
+    let permit = reserve_udp_budget(vector.inner.local_udp_budget.clone(), body.len()).unwrap();
+    let first = BudgetedDatagram::new(bytes::Bytes::copy_from_slice(&body), permit);
+    let relay = relay_udp(&vector.inner, &socket, endpoint, &mut tunnel, first);
+    let exchange = async {
+        assert_eq!(read_udp_packet(&mut peer).await.unwrap().unwrap(), body);
+        let mut total = 0;
+        for payload in [b"".as_slice(), b"reply", b"x"] {
+            let body = addressed_datagram(&Target::domain("Server.test", 53).unwrap(), payload);
+            write_udp_packet(&mut peer, &[3, 1, b'-', 0, 53])
+                .await
+                .unwrap();
+            write_udp_packet(&mut peer, &body).await.unwrap();
+            let mut packet = [0; 128];
+            let (size, sender) = local.recv_from(&mut packet).await.unwrap();
+            assert_eq!(sender, source);
+            assert_eq!(size, body.len() + 3);
+            assert_eq!(&packet[..3], &[0, 0, 0]);
+            assert_eq!(&packet[3..size], body);
+            total += body.len() as u64;
+            assert_eq!(
+                stats
+                    .udp_download_bytes
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                total
+            );
+        }
+        cancel.cancel();
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(relay, exchange)
+    })
+    .await
+    .unwrap();
+    result.unwrap();
 }
