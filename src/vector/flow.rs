@@ -25,10 +25,10 @@ use super::{PortalClient, VectorInner};
 pub(crate) type BoxReader = Pin<Box<dyn crate::transport::AsyncReadAny>>;
 pub(crate) type BoxWriter = Pin<Box<dyn crate::transport::AsyncWriteAny>>;
 
-pub(super) fn to_target(address: &SocksAddress) -> Result<Target> {
+pub(super) fn to_target(address: SocksAddress) -> Result<Target> {
     match address {
-        SocksAddress::Ip(address) => Target::ip(*address),
-        SocksAddress::Domain(host, port) => Target::domain(host.clone(), *port),
+        SocksAddress::Ip(address) => Target::ip(address),
+        SocksAddress::Domain(host, port) => Target::domain(host, port),
     }
 }
 

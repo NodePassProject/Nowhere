@@ -139,7 +139,7 @@ async fn handle_client(
                 .await?;
                 return Ok(());
             }
-            let target = to_target(&request.address)?;
+            let target = to_target(request.address)?;
             let opened = tokio::select! {
                 biased;
                 _ = shutdown.cancelled() => {
@@ -149,6 +149,7 @@ async fn handle_client(
             };
             match opened {
                 Ok(tunnel) => {
+                    drop(target);
                     let reply = tunnel.socks_reply();
                     let unspecified = SocksAddress::unspecified();
                     tokio::select! {
@@ -179,8 +180,7 @@ async fn handle_client(
                         &SocksAddress::unspecified(),
                     )
                     .await;
-                    Err(anyhow::Error::new(error)
-                        .context(format!("CONNECT {} failed", request.address)))
+                    Err(anyhow::Error::new(error).context(format!("CONNECT {target} failed")))
                 }
             }
         }

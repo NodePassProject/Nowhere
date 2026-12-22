@@ -92,6 +92,27 @@ async fn half_close_returns_its_buffer_before_shutdown_and_cancel_returns_the_ot
     );
 }
 
+#[test]
+fn connect_target_moves_domain_storage_and_preserves_display_and_validation() {
+    let address = SocksAddress::Domain("Example.test".to_owned(), 443);
+    let SocksAddress::Domain(host, _) = &address else {
+        unreachable!();
+    };
+    let pointer = host.as_ptr();
+    let context = format!("CONNECT {address} failed");
+    let target = to_target(address).unwrap();
+    assert_eq!(format!("CONNECT {target} failed"), context);
+    let Target::Domain { host, port } = target else {
+        panic!("expected domain");
+    };
+    assert_eq!(host.as_ptr(), pointer);
+    assert_eq!(port, 443);
+    assert!(to_target(SocksAddress::Domain("-bad".to_owned(), 443)).is_err());
+    assert!(to_target(SocksAddress::Domain("valid.test".to_owned(), 0)).is_err());
+    let ip = "127.0.0.1:443".parse().unwrap();
+    assert_eq!(to_target(SocksAddress::Ip(ip)).unwrap(), Target::Ip(ip));
+}
+
 #[tokio::test]
 async fn stream_relay_keeps_upload_open_after_download_half_close() {
     let vector = VectorRuntime::new(
