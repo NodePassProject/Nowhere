@@ -7,6 +7,7 @@ use anyhow::{Result, anyhow};
 use tokio::net::TcpListener;
 
 use crate::common::SocksAddress;
+use crate::protocol::decode_target;
 use crate::protocol::test_support::{addressed_datagram, encode_target};
 
 use super::*;
@@ -91,7 +92,10 @@ async fn direct_domain_endpoints_stay_fixed_across_alternating_targets() {
     .enumerate()
     {
         let address = peer.local_addr().unwrap();
-        let target = Target::domain(host, address.port()).unwrap();
+        let target = TargetRef::Domain {
+            host,
+            port: address.port(),
+        };
         let payload = [index as u8];
         assert!(
             socket
@@ -119,7 +123,10 @@ async fn direct_domain_endpoints_stay_fixed_across_alternating_targets() {
     assert_eq!(resolutions, 3);
 
     let fresh = DirectUdpSocket::bind(&DialPolicy::default(), Duration::from_secs(1)).unwrap();
-    let target = Target::domain("first.test", first_addr.port()).unwrap();
+    let target = TargetRef::Domain {
+        host: "first.test",
+        port: first_addr.port(),
+    };
     assert!(
         fresh
             .send(target, b"new", &mut VecDeque::new(), async |_, _| {
@@ -146,7 +153,11 @@ async fn direct_endpoint_cache_evicts_only_the_least_recently_used_on_success() 
     let mut endpoints = VecDeque::new();
     let mut resolutions = 0;
     for index in 0..DIRECT_UDP_ENDPOINT_CAPACITY {
-        let target = Target::domain(format!("host{index}.test"), address.port()).unwrap();
+        let host = format!("host{index}.test");
+        let target = TargetRef::Domain {
+            host: &host,
+            port: address.port(),
+        };
         assert!(
             socket
                 .send(target, b"", &mut endpoints, async |_, _| {
@@ -157,10 +168,13 @@ async fn direct_endpoint_cache_evicts_only_the_least_recently_used_on_success() 
         );
     }
     assert_eq!(resolutions, 64);
-    let failed = Target::domain("failed.test", address.port()).unwrap();
+    let failed = TargetRef::Domain {
+        host: "failed.test",
+        port: address.port(),
+    };
     assert!(
         !socket
-            .send(failed.clone(), b"", &mut endpoints, async |_, _| {
+            .send(failed, b"", &mut endpoints, async |_, _| {
                 Err(ErrorKind::NotFound.into())
             })
             .await
@@ -168,7 +182,7 @@ async fn direct_endpoint_cache_evicts_only_the_least_recently_used_on_success() 
     let broadcast = SocketAddr::new(Ipv4Addr::BROADCAST.into(), address.port());
     assert!(
         !socket
-            .send(failed.clone(), b"miss", &mut endpoints, async |_, _| {
+            .send(failed, b"miss", &mut endpoints, async |_, _| {
                 Ok(vec![broadcast])
             })
             .await
@@ -182,7 +196,10 @@ async fn direct_endpoint_cache_evicts_only_the_least_recently_used_on_success() 
         ("host0.test", 65),
         ("host1.test", 66),
     ] {
-        let target = Target::domain(host, address.port()).unwrap();
+        let target = TargetRef::Domain {
+            host,
+            port: address.port(),
+        };
         assert!(
             socket
                 .send(target, b"", &mut endpoints, async |_, _| {
@@ -213,34 +230,31 @@ async fn direct_endpoints_retry_only_after_a_miss_or_permanent_family_failure() 
         .await
         .unwrap();
     let v6_addr = v6.local_addr().unwrap();
-    let target = Target::domain("dual.test", v4_addr.port()).unwrap();
+    let target = TargetRef::Domain {
+        host: "dual.test",
+        port: v4_addr.port(),
+    };
     let socket = DirectUdpSocket::bind(&DialPolicy::default(), Duration::from_secs(1)).unwrap();
     let mut endpoints = VecDeque::new();
     assert!(
         socket
-            .send(target.clone(), b"first", &mut endpoints, async |_, _| {
+            .send(target, b"first", &mut endpoints, async |_, _| {
                 Ok(vec![v4_addr, v6_addr])
             })
             .await
     );
     assert!(
         !socket
-            .send(
-                target.clone(),
-                &vec![0; 65_508],
-                &mut endpoints,
-                async |_, _| { panic!("ordinary send failure must not resolve again") }
-            )
+            .send(target, &vec![0; 65_508], &mut endpoints, async |_, _| {
+                panic!("ordinary send failure must not resolve again")
+            })
             .await
     );
     assert!(
         socket
-            .send(
-                target.clone(),
-                b"still pinned",
-                &mut endpoints,
-                async |_, _| { panic!("ordinary send failure must retain the endpoint") }
-            )
+            .send(target, b"still pinned", &mut endpoints, async |_, _| {
+                panic!("ordinary send failure must retain the endpoint")
+            })
             .await
     );
     let mut received = [0; 16];
@@ -280,16 +294,17 @@ async fn direct_domain_miss_is_retryable_after_timeout_or_unavailable_family() {
     let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let v4 = peer.local_addr().unwrap();
     let v6 = SocketAddr::new(Ipv6Addr::LOCALHOST.into(), v4.port());
-    let target = Target::domain("retry.test", v4.port()).unwrap();
+    let target = TargetRef::Domain {
+        host: "retry.test",
+        port: v4.port(),
+    };
     let mut endpoints = VecDeque::new();
     assert!(
         !socket
-            .send(target.clone(), b"", &mut endpoints, async |_, _| {
-                Ok(vec![v6])
-            })
+            .send(target, b"", &mut endpoints, async |_, _| { Ok(vec![v6]) })
             .await
     );
-    let stalled = socket.send(target.clone(), b"", &mut endpoints, async |_, _| {
+    let stalled = socket.send(target, b"", &mut endpoints, async |_, _| {
         std::future::pending().await
     });
     assert!(
@@ -308,7 +323,7 @@ async fn direct_domain_miss_is_retryable_after_timeout_or_unavailable_family() {
     assert_eq!(endpoints[0].address, v4);
     assert!(
         socket
-            .send(Target::Ip(v4), b"ip", &mut endpoints, async |_, _| {
+            .send(TargetRef::Ip(v4), b"ip", &mut endpoints, async |_, _| {
                 panic!("IP targets must not resolve")
             })
             .await
@@ -358,4 +373,43 @@ async fn socks_malformed_packet_is_local_and_domain_reply_stays_addressed() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn direct_domain_cache_owns_only_the_successful_endpoint_and_reuses_it() {
+    let socket = DirectUdpSocket::bind(&"127.0.0.1".into(), Duration::from_secs(1)).unwrap();
+    let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let address = peer.local_addr().unwrap();
+    let mut datagram =
+        addressed_datagram(&Target::domain("Cache.test", address.port()).unwrap(), b"");
+    let (target, offset) = decode_target_ref(&datagram).unwrap();
+    let domain_pointer = datagram[2..].as_ptr();
+    let mut endpoints = VecDeque::new();
+    assert!(
+        socket
+            .send(
+                target,
+                &datagram[offset..],
+                &mut endpoints,
+                async |host, _| {
+                    assert_eq!(host.as_ptr(), domain_pointer);
+                    Ok(vec![address])
+                }
+            )
+            .await
+    );
+    let cached_pointer = endpoints[0].host.as_ptr();
+    assert_ne!(cached_pointer, domain_pointer);
+    datagram[2..2 + "Cache.test".len()].make_ascii_uppercase();
+    let (target, offset) = decode_target_ref(&datagram).unwrap();
+    assert!(
+        socket
+            .send(target, &datagram[offset..], &mut endpoints, async |_, _| {
+                panic!("case-insensitive cache hit must not resolve")
+            })
+            .await
+    );
+    assert_eq!(endpoints[0].host, "Cache.test");
+    assert_eq!(endpoints[0].host.as_ptr(), cached_pointer);
+    assert_eq!(endpoints.len(), 1);
 }

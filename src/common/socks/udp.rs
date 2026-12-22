@@ -15,7 +15,8 @@ use tokio::net::{TcpStream, UdpSocket, lookup_host};
 
 use crate::common::DialPolicy;
 use crate::protocol::{
-    TARGET_MAX_ENCODED_LEN, Target, UDP_PACKET_MAX, decode_target, encode_target_into,
+    TARGET_MAX_ENCODED_LEN, Target, TargetRef, UDP_PACKET_MAX, decode_target_ref,
+    encode_target_into,
 };
 use crate::transport::get_udp_buffer;
 
@@ -45,7 +46,7 @@ impl OutboundUdpSocket {
         if datagram.len() > UDP_PACKET_MAX {
             return false;
         }
-        let Ok((address, offset)) = decode_target(datagram) else {
+        let Ok((address, offset)) = decode_target_ref(datagram) else {
             return false;
         };
         match self {
@@ -146,7 +147,7 @@ impl DirectUdpSocket {
 
     async fn send(
         &self,
-        target: Target,
+        target: TargetRef<'_>,
         payload: &[u8],
         endpoints: &mut VecDeque<DirectUdpEndpoint>,
         resolve: impl AsyncFnOnce(&str, u16) -> io::Result<Vec<SocketAddr>>,
@@ -157,17 +158,17 @@ impl DirectUdpSocket {
 
         tokio::time::timeout(self.timeout, async {
             let (host, port) = match target {
-                Target::Ip(address) => {
+                TargetRef::Ip(address) => {
                     let Some(socket) = self.live_socket(address) else {
                         return false;
                     };
                     return send_to(socket, payload, address).await;
                 }
-                Target::Domain { host, port } => (host, port),
+                TargetRef::Domain { host, port } => (host, port),
             };
             if let Some(index) = endpoints
                 .iter()
-                .position(|entry| entry.port == port && entry.host.eq_ignore_ascii_case(&host))
+                .position(|entry| entry.port == port && entry.host.eq_ignore_ascii_case(host))
             {
                 let entry = endpoints.remove(index).expect("cached UDP endpoint");
                 let address = entry.address;
@@ -177,7 +178,7 @@ impl DirectUdpSocket {
                 }
             }
 
-            let Ok(addresses) = resolve(&host, port).await else {
+            let Ok(addresses) = resolve(host, port).await else {
                 return false;
             };
             for address in addresses {
@@ -188,7 +189,7 @@ impl DirectUdpSocket {
                         endpoints.pop_back();
                     }
                     endpoints.push_front(DirectUdpEndpoint {
-                        host,
+                        host: host.to_owned(),
                         port,
                         address,
                     });

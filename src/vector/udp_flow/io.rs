@@ -10,7 +10,7 @@ use anyhow::{Result, bail};
 use tokio::io::AsyncWriteExt;
 
 use crate::common::{BudgetedDatagram, UdpDatagramSend};
-use crate::protocol::{UDP_PACKET_MAX, decode_target, write_udp_packet};
+use crate::protocol::{UDP_PACKET_MAX, decode_target_ref, write_udp_packet};
 
 use super::{UdpReceiveTransport, UdpSendTransport, UdpTunnelReceiver, UdpTunnelSender};
 
@@ -53,7 +53,7 @@ impl UdpTunnelReceiver {
         payload: &mut Vec<u8>,
     ) -> Result<Option<ReceivedUdpPacket>> {
         while let Some(packet) = self.recv_body(payload).await? {
-            if decode_target(packet.payload(payload)).is_err() {
+            if decode_target_ref(packet.payload(payload)).is_err() {
                 continue;
             }
             if self.account {

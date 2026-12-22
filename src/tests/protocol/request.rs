@@ -96,6 +96,23 @@ fn all_target_variants_round_trip_and_preserve_trailing_payload() {
         let (decoded, actual_consumed) = decode_target(&encoded).unwrap();
         assert_eq!(decoded, target);
         assert_eq!(actual_consumed, consumed);
+        let (borrowed, offset) = decode_target_ref(&encoded).unwrap();
+        assert_eq!(offset, consumed);
+        match (&target, borrowed) {
+            (Target::Ip(expected), TargetRef::Ip(actual)) => assert_eq!(*expected, actual),
+            (
+                Target::Domain { host, port },
+                TargetRef::Domain {
+                    host: actual,
+                    port: actual_port,
+                },
+            ) => {
+                assert_eq!(host, actual);
+                assert_eq!(*port, actual_port);
+                assert_eq!(actual.as_ptr(), encoded[2..].as_ptr());
+            }
+            _ => panic!("borrowed target did not match {target:?}"),
+        }
         assert_eq!(&encoded[actual_consumed..], b"initial payload");
         assert_eq!(Target::try_from(target.to_string()).unwrap(), target);
     }
@@ -117,6 +134,18 @@ fn maximum_domain_is_accepted_without_a_large_generic_target_buffer() {
     assert_eq!(encoded[0], TARGET_ATYP_DOMAIN);
     assert_eq!(encoded[1], 253);
     assert_eq!(decode_target(&encoded).unwrap().0, target);
+    let (borrowed, offset) = decode_target_ref(&encoded).unwrap();
+    assert_eq!(offset, encoded.len());
+    let TargetRef::Domain {
+        host: borrowed_host,
+        port,
+    } = borrowed
+    else {
+        panic!("expected domain");
+    };
+    assert_eq!(borrowed_host, host);
+    assert_eq!(borrowed_host.as_ptr(), encoded[2..].as_ptr());
+    assert_eq!(port, 1);
 
     assert!(Target::domain(format!("{host}a"), 1).is_err());
 }
@@ -179,6 +208,10 @@ fn decoder_rejects_unknown_empty_zero_port_and_truncated_inputs() {
         vec![0x03, 1, b'a', 0, 0],
     ] {
         assert!(decode_target(&input).is_err(), "accepted {input:?}");
+        assert_eq!(
+            decode_target_ref(&input).unwrap_err().to_string(),
+            decode_target(&input).unwrap_err().to_string()
+        );
     }
 }
 
@@ -217,4 +250,37 @@ fn udp_request_is_only_flow_start() {
         1
     );
     assert_eq!(buffer, [1, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5]);
+}
+
+#[test]
+fn borrowed_decoder_preserves_validation_order_and_error_context() {
+    for (input, expected) in [
+        (
+            vec![1, 127, 0, 0, 1, 0, 0],
+            "protocol::request::Target::ip: zero port",
+        ),
+        (
+            vec![3, 1, b'a', 0, 0],
+            "protocol::request::Target::domain: zero port",
+        ),
+        (
+            vec![3, 1, b'a', 0],
+            "protocol::request::decode_target: truncated domain port",
+        ),
+        (
+            vec![3, 1, b'-'],
+            "protocol::request::decode_target: DNS label begins or ends with hyphen",
+        ),
+        (
+            vec![3, 1, 0xff],
+            "protocol::request::decode_target: domain is not ASCII/IDNA wire form",
+        ),
+        (
+            vec![3, 3, b'a', b'.', b'.', 0, 0],
+            "protocol::request::decode_target: invalid DNS label length",
+        ),
+    ] {
+        assert_eq!(decode_target_ref(&input).unwrap_err().to_string(), expected);
+        assert_eq!(decode_target(&input).unwrap_err().to_string(), expected);
+    }
 }

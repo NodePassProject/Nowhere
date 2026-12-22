@@ -154,7 +154,25 @@ pub(crate) fn encode_flow_request_into(
     Ok(length + 1)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TargetRef<'a> {
+    Ip(SocketAddr),
+    Domain { host: &'a str, port: u16 },
+}
+
 pub fn decode_target(input: &[u8]) -> Result<(Target, usize)> {
+    let (target, offset) = decode_target_ref(input)?;
+    let target = match target {
+        TargetRef::Ip(address) => Target::Ip(address),
+        TargetRef::Domain { host, port } => Target::Domain {
+            host: host.to_owned(),
+            port,
+        },
+    };
+    Ok((target, offset))
+}
+
+pub(crate) fn decode_target_ref(input: &[u8]) -> Result<(TargetRef<'_>, usize)> {
     let Some(&address_type) = input.first() else {
         bail!("protocol::request::decode_target: missing address type");
     };
@@ -165,8 +183,9 @@ pub fn decode_target(input: &[u8]) -> Result<(Target, usize)> {
             }
             let address = Ipv4Addr::new(input[1], input[2], input[3], input[4]);
             let port = u16::from_be_bytes([input[5], input[6]]);
+            validate_port(port, "protocol::request::Target::ip")?;
             Ok((
-                Target::ip(SocketAddr::new(IpAddr::V4(address), port))?,
+                TargetRef::Ip(SocketAddr::new(IpAddr::V4(address), port)),
                 TARGET_IPV4_LEN,
             ))
         }
@@ -176,8 +195,9 @@ pub fn decode_target(input: &[u8]) -> Result<(Target, usize)> {
             }
             let octets: [u8; 16] = input[1..17].try_into().expect("fixed IPv6 address");
             let port = u16::from_be_bytes([input[17], input[18]]);
+            validate_port(port, "protocol::request::Target::ip")?;
             Ok((
-                Target::ip(SocketAddr::new(IpAddr::V6(Ipv6Addr::from(octets)), port))?,
+                TargetRef::Ip(SocketAddr::new(IpAddr::V6(Ipv6Addr::from(octets)), port)),
                 TARGET_IPV6_LEN,
             ))
         }
@@ -186,20 +206,18 @@ pub fn decode_target(input: &[u8]) -> Result<(Target, usize)> {
                 bail!("protocol::request::decode_target: missing domain length");
             };
             let domain_len = domain_len as usize;
-            validate_domain_bytes(
-                input.get(2..2 + domain_len).ok_or_else(|| {
-                    anyhow::anyhow!("protocol::request::decode_target: truncated domain")
-                })?,
-                "protocol::request::decode_target",
-            )?;
+            let host = input.get(2..2 + domain_len).ok_or_else(|| {
+                anyhow::anyhow!("protocol::request::decode_target: truncated domain")
+            })?;
+            validate_domain_bytes(host, "protocol::request::decode_target")?;
             let encoded_len = 1 + 1 + domain_len + 2;
             if input.len() < encoded_len {
                 bail!("protocol::request::decode_target: truncated domain port");
             }
-            let host = String::from_utf8(input[2..2 + domain_len].to_vec())
-                .expect("ASCII domain is UTF-8");
+            let host = std::str::from_utf8(host).expect("ASCII domain is UTF-8");
             let port = u16::from_be_bytes([input[encoded_len - 2], input[encoded_len - 1]]);
-            Ok((Target::domain(host, port)?, encoded_len))
+            validate_port(port, "protocol::request::Target::domain")?;
+            Ok((TargetRef::Domain { host, port }, encoded_len))
         }
         value => bail!("protocol::request::decode_target: unknown address type: {value}"),
     }
@@ -220,7 +238,7 @@ pub async fn read_request<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Target
                 .read_exact(&mut encoded[1..])
                 .await
                 .context("protocol::request::read_request: failed to read IPv4 target")?;
-            Ok(decode_target(&encoded)?.0)
+            Ok(super::decode_target(&encoded)?.0)
         }
         TARGET_ATYP_IPV6 => {
             let mut encoded = [0; TARGET_IPV6_LEN];
@@ -229,7 +247,7 @@ pub async fn read_request<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Target
                 .read_exact(&mut encoded[1..])
                 .await
                 .context("protocol::request::read_request: failed to read IPv6 target")?;
-            Ok(decode_target(&encoded)?.0)
+            Ok(super::decode_target(&encoded)?.0)
         }
         TARGET_ATYP_DOMAIN => {
             let mut length = [0; 1];
@@ -249,7 +267,7 @@ pub async fn read_request<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Target
                 .read_exact(&mut encoded[2..encoded_len])
                 .await
                 .context("protocol::request::read_request: failed to read domain target")?;
-            Ok(decode_target(&encoded[..encoded_len])?.0)
+            Ok(super::decode_target(&encoded[..encoded_len])?.0)
         }
         value => bail!("protocol::request::read_request: unknown address type: {value}"),
     }

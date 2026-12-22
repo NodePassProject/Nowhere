@@ -23,8 +23,8 @@ pub(crate) use datagram::{
 };
 pub(crate) use flow::{Carrier, FlowId, FlowKind, MAX_FLOW_ID, read_flow_start, udp_flow_id};
 pub(crate) use request::{
-    FlowRequest, TARGET_MAX_ENCODED_LEN, Target, decode_target, encode_flow_request_into,
-    encode_target_into, read_request,
+    FlowRequest, TARGET_MAX_ENCODED_LEN, Target, TargetRef, decode_target, decode_target_ref,
+    encode_flow_request_into, encode_target_into, read_request,
 };
 pub(crate) use result::{SetupResult, read_setup_result, write_setup_result};
 pub(crate) use uot::write_udp_packet;
