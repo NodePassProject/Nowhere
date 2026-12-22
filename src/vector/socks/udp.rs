@@ -7,8 +7,10 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
+use bytes::{Bytes, BytesMut};
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpStream, UdpSocket};
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -17,8 +19,10 @@ use crate::common::{
     reserve_udp_budget, udp_idle_timeout, udp_packet_error, unwrap_socks_datagram,
     wrap_socks_datagram, write_reply,
 };
+use crate::protocol::UDP_HEADER_LEN;
 use crate::transport::get_udp_buffer;
 use crate::vector::VectorInner;
+use crate::vector::config::CarrierMode;
 use crate::vector::udp_flow::{ReceivedUdpPacket, UdpTunnel, open_udp};
 
 pub(super) async fn run_udp_association(
@@ -100,12 +104,17 @@ pub(super) async fn run_udp_association(
     }
 }
 
+enum LocalDatagram {
+    Stream(BudgetedDatagram),
+    Quic(BytesMut, OwnedSemaphorePermit),
+}
+
 async fn read_local(
     vector: &VectorInner,
     socket: &UdpSocket,
     endpoint: &mut Option<SocketAddr>,
     peer_ip: IpAddr,
-) -> Result<(BudgetedDatagram, SocketAddr)> {
+) -> Result<(LocalDatagram, SocketAddr)> {
     loop {
         socket.readable().await?;
         let mut buffer = get_udp_buffer();
@@ -124,10 +133,19 @@ async fn read_local(
             continue;
         }
         if let Some(permit) = reserve_udp_budget(vector.local_udp_budget.clone(), datagram.len()) {
-            return Ok((
-                BudgetedDatagram::new(bytes::Bytes::copy_from_slice(datagram), permit),
-                source,
-            ));
+            let packet = match vector.client.config.net {
+                CarrierMode::Tcp => LocalDatagram::Stream(BudgetedDatagram::new(
+                    Bytes::copy_from_slice(datagram),
+                    permit,
+                )),
+                CarrierMode::Udp => {
+                    let mut frame = BytesMut::with_capacity(UDP_HEADER_LEN + datagram.len());
+                    frame.extend_from_slice(&[0; UDP_HEADER_LEN]);
+                    frame.extend_from_slice(datagram);
+                    LocalDatagram::Quic(frame, permit)
+                }
+            };
+            return Ok((packet, source));
         }
     }
 }
@@ -137,7 +155,7 @@ async fn relay_udp(
     socket: &UdpSocket,
     endpoint: SocketAddr,
     tunnel: &mut UdpTunnel,
-    first: BudgetedDatagram,
+    first: LocalDatagram,
 ) -> Result<()> {
     let cancel = tunnel.cancellation();
     let (send, recv) = tunnel.split_mut();
@@ -147,12 +165,19 @@ async fn relay_udp(
         let mut expected = Some(endpoint);
         loop {
             if let Some(rate) = &vector.rate_limiter {
-                rate.wait_read(datagram.payload.len() as i64).await;
+                let len = match &datagram {
+                    LocalDatagram::Stream(packet) => packet.payload.len(),
+                    LocalDatagram::Quic(frame, _) => frame.len() - UDP_HEADER_LEN,
+                };
+                rate.wait_read(len as i64).await;
             }
-            if send.send(&datagram.payload).await? {
+            let sent = match datagram {
+                LocalDatagram::Stream(packet) => send.send(&packet.payload).await?,
+                LocalDatagram::Quic(frame, _permit) => send.send_prefixed(frame).await?,
+            };
+            if sent {
                 activity.notify_one();
             }
-            drop(datagram);
             (datagram, _) = read_local(vector, socket, &mut expected, endpoint.ip()).await?;
         }
     };

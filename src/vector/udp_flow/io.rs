@@ -7,15 +7,32 @@ use std::ops::Range;
 use std::sync::atomic::Ordering;
 
 use anyhow::{Result, bail};
+use bytes::{Bytes, BytesMut};
 use tokio::io::AsyncWriteExt;
 
 use crate::common::{BudgetedDatagram, UdpDatagramSend};
-use crate::protocol::{UDP_PACKET_MAX, decode_target_ref, write_udp_packet};
+use crate::protocol::{
+    UDP_HEADER_LEN, UDP_PACKET_MAX, decode_target_ref, encode_udp_data_header, write_udp_packet,
+};
 
 use super::{UdpReceiveTransport, UdpSendTransport, UdpTunnelReceiver, UdpTunnelSender};
 
 impl UdpTunnelSender {
     pub(crate) async fn send(&mut self, payload: &[u8]) -> Result<bool> {
+        self.send_inner(payload, None).await
+    }
+
+    pub(in crate::vector) async fn send_prefixed(&mut self, mut frame: BytesMut) -> Result<bool> {
+        let UdpSendTransport::Quic { id, .. } = &self.transport else {
+            bail!("prefixed UDP packet requires QUIC");
+        };
+        frame[..UDP_HEADER_LEN].copy_from_slice(&encode_udp_data_header(*id)?);
+        let frame = frame.freeze();
+        self.send_inner(&frame[UDP_HEADER_LEN..], Some(&frame))
+            .await
+    }
+
+    async fn send_inner(&mut self, payload: &[u8], prepared: Option<&Bytes>) -> Result<bool> {
         if self.cancel.is_cancelled() {
             bail!("UDP Flow closed");
         }
@@ -33,8 +50,14 @@ impl UdpTunnelSender {
                 id,
                 packet_id,
             } => {
-                crate::common::send_quic_udp_packet(&connection.connection, *id, packet_id, payload)
-                    .await?
+                crate::common::send_quic_udp_packet(
+                    &connection.connection,
+                    *id,
+                    packet_id,
+                    payload,
+                    prepared,
+                )
+                .await?
                     == UdpDatagramSend::Sent
             }
         };

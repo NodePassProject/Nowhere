@@ -3,6 +3,7 @@
 
 //! Shared QUIC DATAGRAM packet sender.
 
+use std::future::Future;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
@@ -44,17 +45,44 @@ pub(crate) async fn send_quic_udp_packet(
     flow_id: FlowId,
     next_packet_id: &mut u32,
     payload: &[u8],
+    prepared: Option<&Bytes>,
 ) -> Result<UdpDatagramSend> {
+    send_quic_udp_packet_with(
+        flow_id,
+        next_packet_id,
+        payload,
+        prepared,
+        || conn.max_datagram_size(),
+        |frame| conn.send_datagram_wait(frame),
+    )
+    .await
+}
+
+async fn send_quic_udp_packet_with<F>(
+    flow_id: FlowId,
+    next_packet_id: &mut u32,
+    payload: &[u8],
+    prepared: Option<&Bytes>,
+    mut max_size: impl FnMut() -> Option<usize>,
+    mut send: impl FnMut(Bytes) -> F,
+) -> Result<UdpDatagramSend>
+where
+    F: Future<Output = std::result::Result<(), quinn::SendDatagramError>> + Send,
+{
     for _ in 0..2 {
-        let max_size = conn
-            .max_datagram_size()
-            .ok_or_else(|| anyhow!("QUIC DATAGRAM unsupported"))?;
+        let max_size = max_size().ok_or_else(|| anyhow!("QUIC DATAGRAM unsupported"))?;
         if payload.len().saturating_add(UDP_HEADER_LEN) <= max_size {
-            let header = encode_udp_data_header(flow_id)?;
-            let mut frame = BytesMut::with_capacity(UDP_HEADER_LEN + payload.len());
-            frame.extend_from_slice(&header);
-            frame.extend_from_slice(payload);
-            match conn.send_datagram_wait(frame.freeze()).await {
+            let frame = match prepared {
+                Some(frame) => frame.clone(),
+                None => {
+                    let header = encode_udp_data_header(flow_id)?;
+                    let mut frame = BytesMut::with_capacity(UDP_HEADER_LEN + payload.len());
+                    frame.extend_from_slice(&header);
+                    frame.extend_from_slice(payload);
+                    frame.freeze()
+                }
+            };
+            match send(frame).await {
                 Ok(()) => return Ok(UdpDatagramSend::Sent),
                 Err(quinn::SendDatagramError::TooLarge) => continue,
                 Err(error) => return Err(error.into()),
@@ -67,7 +95,7 @@ pub(crate) async fn send_quic_udp_packet(
         };
         let mut retry = false;
         for fragment in fragments {
-            match conn.send_datagram_wait(Bytes::from(fragment)).await {
+            match send(Bytes::from(fragment)).await {
                 Ok(()) => {}
                 Err(quinn::SendDatagramError::TooLarge) => {
                     retry = true;

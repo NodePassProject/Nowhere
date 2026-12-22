@@ -96,18 +96,22 @@ async fn pending_flow_setup_does_not_block_control_shutdown() {
         b"request",
     )
     .unwrap();
+    let budget = &vector.inner.local_udp_budget;
+    let available = budget.available_permits();
     local_udp.send_to(&packet, udp_endpoint).await.unwrap();
     tokio::time::timeout(Duration::from_secs(1), accepted_rx)
         .await
         .unwrap()
         .unwrap();
 
+    assert_eq!(budget.available_permits(), available - (packet.len() - 3));
     drop(client);
     tokio::time::timeout(Duration::from_millis(500), association)
         .await
         .expect("association stayed blocked on Flow setup")
         .unwrap()
         .unwrap();
+    assert_eq!(budget.available_permits(), available);
     portal_task.abort();
 }
 
@@ -181,7 +185,7 @@ async fn stream_relay_sends_socks_header_and_original_domain_body() {
     let cancel = tunnel.cancellation();
     let body = addressed_datagram(&Target::domain("Server.test", 53).unwrap(), b"");
     let permit = reserve_udp_budget(vector.inner.local_udp_budget.clone(), body.len()).unwrap();
-    let first = BudgetedDatagram::new(bytes::Bytes::copy_from_slice(&body), permit);
+    let first = LocalDatagram::Stream(BudgetedDatagram::new(Bytes::copy_from_slice(&body), permit));
     let relay = relay_udp(&vector.inner, &socket, endpoint, &mut tunnel, first);
     let exchange = async {
         assert_eq!(read_udp_packet(&mut peer).await.unwrap().unwrap(), body);
@@ -214,4 +218,49 @@ async fn stream_relay_sends_socks_header_and_original_domain_body() {
     .await
     .unwrap();
     result.unwrap();
+}
+
+#[tokio::test]
+async fn local_quic_packets_reserve_only_body_and_release_budget_on_drop() {
+    let vector = Vector::new(
+        Url::parse("vector://0123456789abcdef0123456789abcdef@127.0.0.1/udp:9?in=127.0.0.1:1080")
+            .unwrap(),
+        Logger,
+    )
+    .unwrap();
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let local = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let mut endpoint = None;
+    let budget = &vector.inner.local_udp_budget;
+    let available = budget.available_permits();
+    let body = addressed_datagram(&Target::domain("Server.test", 53).unwrap(), b"payload");
+    let mut wire = vec![0; 3];
+    wire.extend_from_slice(&body);
+    for _ in 0..2 {
+        local
+            .send_to(&wire, socket.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (packet, _) = tokio::time::timeout(
+            Duration::from_secs(1),
+            read_local(
+                &vector.inner,
+                &socket,
+                &mut endpoint,
+                local.local_addr().unwrap().ip(),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let LocalDatagram::Quic(frame, _) = &packet else {
+            panic!("expected a QUIC frame");
+        };
+        assert_eq!(&frame[..UDP_HEADER_LEN], &[0; UDP_HEADER_LEN]);
+        assert_eq!(&frame[UDP_HEADER_LEN..], body);
+        assert_eq!(frame.capacity(), UDP_HEADER_LEN + body.len());
+        assert_eq!(budget.available_permits(), available - body.len());
+        drop(packet);
+        assert_eq!(budget.available_permits(), available);
+    }
 }
