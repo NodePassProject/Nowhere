@@ -6,14 +6,20 @@
 use std::sync::atomic::Ordering;
 
 use anyhow::{Context, Result};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpStream;
 use tokio_util::sync::CancellationToken;
 
 use crate::portal::egress;
 use crate::protocol::{SetupResult, Target};
-use crate::vector::{BoxReader, BoxWriter};
+use crate::vector::TcpTunnel;
 
 use super::{ActiveFlow, Forwarder, Incoming, Outlet};
+
+enum TcpTarget {
+    Network(TcpStream),
+    Egress(TcpTunnel),
+}
 
 impl Forwarder {
     pub(super) async fn tcp(
@@ -24,18 +30,10 @@ impl Forwarder {
     ) -> Result<()> {
         let dial = async {
             match &self.outbound {
-                Outlet::Network(dialer) => {
-                    let target = dialer
-                        .dial_tcp_target(target, self.runtime.tcp_dial_timeout)
-                        .await?;
-                    let (read, write) = target.into_split();
-                    Ok::<_, anyhow::Error>((
-                        Box::pin(read) as BoxReader,
-                        Box::pin(write) as BoxWriter,
-                        None,
-                        None,
-                    ))
-                }
+                Outlet::Network(dialer) => dialer
+                    .dial_tcp_target(target, self.runtime.tcp_dial_timeout)
+                    .await
+                    .map(TcpTarget::Network),
                 Outlet::Egress(registry) => {
                     let tunnel = tokio::time::timeout(
                         crate::common::flow_setup_timeout(),
@@ -43,8 +41,7 @@ impl Forwarder {
                     )
                     .await
                     .context("Egress TCP setup timeout")??;
-                    let (r, w, guard, target_connection) = tunnel.into_parts();
-                    Ok((r, w, Some(guard), target_connection))
+                    Ok(TcpTarget::Egress(tunnel))
                 }
             }
         };
@@ -54,7 +51,7 @@ impl Forwarder {
             closed = incoming.closed() => { closed?; return Ok(()); },
             result = dial => result,
         };
-        let (mut target_read, mut target_write, _guard, target_connection) = match dialed {
+        let target = match dialed {
             Ok(parts) => parts,
             Err(error) => {
                 let _ = incoming
@@ -68,8 +65,30 @@ impl Forwarder {
                 return Err(error);
             }
         };
+        match target {
+            TcpTarget::Network(mut stream) => {
+                let (mut reader, mut writer) = stream.split();
+                self.relay_tcp(incoming, &mut reader, &mut writer, &None, cancel)
+                    .await
+            }
+            TcpTarget::Egress(tunnel) => {
+                let (mut reader, mut writer, _guard, connection) = tunnel.into_parts();
+                self.relay_tcp(incoming, &mut reader, &mut writer, &connection, cancel)
+                    .await
+            }
+        }
+    }
+
+    async fn relay_tcp(
+        &self,
+        mut incoming: Incoming,
+        target_read: &mut (impl AsyncRead + Unpin),
+        target_write: &mut (impl AsyncWrite + Unpin),
+        target_connection: &Option<quinn::Connection>,
+        cancel: CancellationToken,
+    ) -> Result<()> {
         tokio::select! {
-            _ = crate::vector::wait_connection_closed(&target_connection) => return Ok(()),
+            _ = crate::vector::wait_connection_closed(target_connection) => return Ok(()),
             result = incoming.result(SetupResult::Ready) => result?,
         }
         let _active = ActiveFlow::new(self.stats.clone(), false);
@@ -77,11 +96,9 @@ impl Forwarder {
         let upload = async {
             let mut buffer = self.buffers.get_tcp_buffer();
             loop {
-                let n = crate::transport::read_with_flush(
-                    client_read.read(&mut buffer),
-                    &mut target_write,
-                )
-                .await?;
+                let n =
+                    crate::transport::read_with_flush(client_read.read(&mut buffer), target_write)
+                        .await?;
                 if n == 0 {
                     drop(buffer);
                     target_write.shutdown().await?;
@@ -123,7 +140,7 @@ impl Forwarder {
         tokio::select! {
             _ = cancel.cancelled() => Ok(()),
             _ = self.shutdown.cancelled() => Ok(()),
-            _ = crate::vector::wait_connection_closed(&target_connection) => Ok(()),
+            _ = crate::vector::wait_connection_closed(target_connection) => Ok(()),
             result = async {
                 tokio::select! {
                     result = &mut upload => {
@@ -141,3 +158,7 @@ impl Forwarder {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/portal/forward/tcp.rs"]
+mod tests;
