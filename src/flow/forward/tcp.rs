@@ -11,7 +11,7 @@ use tokio::net::TcpStream;
 use tokio_util::sync::CancellationToken;
 
 use crate::flow::TcpTunnel;
-use crate::portal::egress;
+use crate::flow::registered;
 use crate::protocol::{SetupResult, Target};
 
 use super::{ActiveFlow, Forwarder, Incoming, Outlet};
@@ -37,7 +37,7 @@ impl Forwarder {
                 Outlet::Egress(registry) => {
                     let tunnel = tokio::time::timeout(
                         crate::common::flow_setup_timeout(),
-                        egress::open_tcp(registry, target),
+                        registered::open_tcp(registry, target),
                     )
                     .await
                     .context("Egress TCP setup timeout")??;
@@ -160,5 +160,5 @@ impl Forwarder {
 }
 
 #[cfg(test)]
-#[path = "../../tests/portal/forward/tcp.rs"]
+#[path = "../../tests/flow/forward/tcp.rs"]
 mod tests;

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 NodePassProject <https://github.com/NodePassProject>
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Immutable, startup-validated Portal runtime configuration.
+//! Immutable, startup-validated forwarding runtime configuration.
 
 use std::time::Duration;
 
@@ -12,6 +12,7 @@ use crate::common::{
     validate_timeouts,
 };
 
+pub(super) const EGRESS_TLS_IDLE_TTL: Duration = Duration::from_secs(120);
 const DEFAULT_TCP_DIAL_TIMEOUT: Duration = Duration::from_secs(15);
 const DEFAULT_UDP_DIAL_TIMEOUT: Duration = Duration::from_secs(15);
 const DEFAULT_TCP_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -20,7 +21,7 @@ const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_RELOAD_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct PortalRuntimeConfig {
+pub(crate) struct ForwardRuntimeConfig {
     pub(crate) egress_tls_pending_max: usize,
     pub(crate) egress_tls_idle_ttl: Duration,
     pub(crate) udp_queue_bytes: usize,
@@ -34,7 +35,7 @@ pub(crate) struct PortalRuntimeConfig {
     pub(crate) reload_interval: Duration,
 }
 
-impl PortalRuntimeConfig {
+impl ForwardRuntimeConfig {
     pub(crate) fn from_env(handshake_timeout: Duration) -> Result<Self> {
         Self::from_source(env_value, handshake_timeout)
     }
@@ -77,7 +78,7 @@ impl PortalRuntimeConfig {
 
         Ok(Self {
             egress_tls_pending_max,
-            egress_tls_idle_ttl: crate::common::EGRESS_TLS_IDLE_TTL,
+            egress_tls_idle_ttl: EGRESS_TLS_IDLE_TTL,
             udp_queue_bytes,
             tcp_data_buf_size,
             tcp_dial_timeout,
@@ -92,5 +93,5 @@ impl PortalRuntimeConfig {
 }
 
 #[cfg(test)]
-#[path = "../tests/portal/config.rs"]
+#[path = "../tests/flow/config.rs"]
 mod tests;

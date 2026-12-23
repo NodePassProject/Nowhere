@@ -8,7 +8,7 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 use tokio::task::JoinSet;
 
-use crate::portal::forward::Incoming;
+use crate::flow::forward::Incoming;
 use crate::transport::{QuicConnection, connect_quic};
 
 use super::Egress;

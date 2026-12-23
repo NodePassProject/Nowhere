@@ -46,7 +46,7 @@ async fn egress_quic_close_reclaims_tcp_flow_blocked_on_ingress_write() {
         let (incoming, mut client) = tokio::io::duplex(1);
         let (reader, writer) = tokio::io::split(incoming);
         let serving = tokio::spawn(forward.clone().serve(
-            crate::portal::forward::Incoming::Tls {
+            crate::flow::forward::Incoming::Tls {
                 reader: Box::pin(reader),
                 writer: Box::pin(writer),
                 guard: crate::flow::TcpTunnelGuard { _flow: None },

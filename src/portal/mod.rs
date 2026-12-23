@@ -4,10 +4,7 @@
 //! Portal service configuration and shared listener, forwarding, and Egress state.
 
 mod admission;
-pub(crate) mod config;
 mod conn;
-mod egress;
-pub(crate) mod forward;
 mod listener;
 mod prehello;
 mod replay;
@@ -21,10 +18,10 @@ use tokio::sync::Semaphore;
 use url::Url;
 
 use crate::common::Logger;
+use crate::flow::forward::Forwarder;
+use crate::flow::{ForwardRuntimeConfig, registered::EgressRegistry};
 use crate::protocol::Credentials;
 use crate::transport::MorphKeys;
-
-use self::config::PortalRuntimeConfig;
 
 pub struct Portal {
     inner: Arc<PortalInner>,
@@ -42,10 +39,10 @@ struct PortalInner {
     quic_server_config: quinn::ServerConfig,
     unauthenticated_admission: Arc<admission::UnauthenticatedAdmission>,
     connection_admission: Arc<Semaphore>,
-    forward: Arc<forward::Forwarder>,
-    egress_registry: Option<Arc<egress::EgressRegistry>>,
+    forward: Arc<Forwarder>,
+    egress_registry: Option<Arc<EgressRegistry>>,
     effective: String,
-    runtime: PortalRuntimeConfig,
+    runtime: ForwardRuntimeConfig,
 }
 
 impl Portal {
@@ -56,4 +53,4 @@ impl Portal {
 
 #[cfg(test)]
 #[path = "../tests/portal/mod.rs"]
-mod tests;
+pub(crate) mod tests;

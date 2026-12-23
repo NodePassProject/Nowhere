@@ -3,6 +3,8 @@
 
 //! Unified Egress FIFO ordering, cancellation, and registration cleanup.
 
+use crate::flow::config::EGRESS_TLS_IDLE_TTL;
+
 use super::*;
 
 impl EgressRegistry {
@@ -69,10 +71,10 @@ async fn mixed_fifo_rotates_quic_and_consumes_tls_once() {
     let registry = Arc::new(EgressRegistry::new(2));
     let _q1 = registry.register_quic(q1.clone());
     let (t1, r1) = oneshot::channel();
-    let _t1 = registry.register_tls(t1, Instant::now() + crate::common::EGRESS_TLS_IDLE_TTL);
+    let _t1 = registry.register_tls(t1, Instant::now() + EGRESS_TLS_IDLE_TTL);
     let _q2 = registry.register_quic(q2.clone());
     let (t2, r2) = oneshot::channel();
-    let _t2 = registry.register_tls(t2, Instant::now() + crate::common::EGRESS_TLS_IDLE_TTL);
+    let _t2 = registry.register_tls(t2, Instant::now() + EGRESS_TLS_IDLE_TTL);
     assert!(matches!(registry.claim().await.unwrap(), Selected::Quic(q) if Arc::ptr_eq(&q, &q1)));
     assert!(matches!(registry.claim().await.unwrap(), Selected::Tls(_)));
     assert!(r1.await.is_ok());
@@ -93,10 +95,10 @@ async fn mixed_fifo_rotates_quic_and_consumes_tls_once() {
 async fn concurrent_claims_cancelled_receivers_and_stale_cleanup_are_bounded() {
     let registry = Arc::new(EgressRegistry::new(2));
     let (closed, dropped) = oneshot::channel();
-    let stale = registry.register_tls(closed, Instant::now() + crate::common::EGRESS_TLS_IDLE_TTL);
+    let stale = registry.register_tls(closed, Instant::now() + EGRESS_TLS_IDLE_TTL);
     drop(dropped);
     let (sender, receiver) = oneshot::channel();
-    let live = registry.register_tls(sender, Instant::now() + crate::common::EGRESS_TLS_IDLE_TTL);
+    let live = registry.register_tls(sender, Instant::now() + EGRESS_TLS_IDLE_TTL);
     drop(stale);
     let first = registry.claim().await.unwrap();
     assert!(matches!(first, Selected::Tls(_)));
@@ -113,8 +115,7 @@ async fn concurrent_claims_cancelled_receivers_and_stale_cleanup_are_bounded() {
     });
     tokio::task::yield_now().await;
     let (sender, receiver) = oneshot::channel();
-    let _registration =
-        registry.register_tls(sender, Instant::now() + crate::common::EGRESS_TLS_IDLE_TTL);
+    let _registration = registry.register_tls(sender, Instant::now() + EGRESS_TLS_IDLE_TTL);
     assert!(matches!(waiter.await.unwrap().unwrap(), Selected::Tls(_)));
     assert!(receiver.await.is_ok());
     assert!(registry.reserve_tls().is_some());
@@ -127,9 +128,7 @@ async fn concurrent_tls_claims_each_consume_one_registration() {
     let mut receivers = Vec::new();
     for _ in 0..32 {
         let (sender, receiver) = oneshot::channel();
-        guards.push(
-            registry.register_tls(sender, Instant::now() + crate::common::EGRESS_TLS_IDLE_TTL),
-        );
+        guards.push(registry.register_tls(sender, Instant::now() + EGRESS_TLS_IDLE_TTL));
         receivers.push(receiver);
     }
     let mut tasks = tokio::task::JoinSet::new();
@@ -153,7 +152,7 @@ async fn expired_tls_is_skipped_before_its_owner_gets_scheduled() {
     let (expired, receiver) = oneshot::channel();
     let _expired = registry.register_tls(expired, Instant::now());
     let (live, live_receiver) = oneshot::channel();
-    let _live = registry.register_tls(live, Instant::now() + crate::common::EGRESS_TLS_IDLE_TTL);
+    let _live = registry.register_tls(live, Instant::now() + EGRESS_TLS_IDLE_TTL);
     let selected = registry.claim().await.unwrap();
     assert!(receiver.await.is_err());
     let transfer = live_receiver.await.unwrap();
@@ -169,14 +168,13 @@ async fn failed_tls_dispatch_skips_to_the_next_live_tls_or_quic() {
     for use_quic in [false, true] {
         let registry = Arc::new(EgressRegistry::new(2));
         let (dead, receiver) = oneshot::channel();
-        let _dead =
-            registry.register_tls(dead, Instant::now() + crate::common::EGRESS_TLS_IDLE_TTL);
+        let _dead = registry.register_tls(dead, Instant::now() + EGRESS_TLS_IDLE_TTL);
         drop(receiver);
         let (live, receiver) = oneshot::channel();
         let _live = if use_quic {
             registry.register_quic(quic.clone())
         } else {
-            registry.register_tls(live, Instant::now() + crate::common::EGRESS_TLS_IDLE_TTL)
+            registry.register_tls(live, Instant::now() + EGRESS_TLS_IDLE_TTL)
         };
         let selected = registry.claim().await.unwrap();
         if use_quic {
@@ -195,7 +193,7 @@ async fn failed_tls_dispatch_skips_to_the_next_live_tls_or_quic() {
 async fn failed_tls_dispatch_waits_for_a_new_registration_when_queue_is_empty() {
     let registry = Arc::new(EgressRegistry::new(1));
     let (dead, receiver) = oneshot::channel();
-    let _dead = registry.register_tls(dead, Instant::now() + crate::common::EGRESS_TLS_IDLE_TTL);
+    let _dead = registry.register_tls(dead, Instant::now() + EGRESS_TLS_IDLE_TTL);
     drop(receiver);
     let claim = registry.claim();
     tokio::pin!(claim);
@@ -206,7 +204,7 @@ async fn failed_tls_dispatch_waits_for_a_new_registration_when_queue_is_empty() 
     );
     assert!(!registry.online());
     let (live, receiver) = oneshot::channel();
-    let _live = registry.register_tls(live, Instant::now() + crate::common::EGRESS_TLS_IDLE_TTL);
+    let _live = registry.register_tls(live, Instant::now() + EGRESS_TLS_IDLE_TTL);
     assert!(matches!(
         tokio::time::timeout(std::time::Duration::from_secs(1), claim)
             .await

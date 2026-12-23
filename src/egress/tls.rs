@@ -13,7 +13,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::flow::TcpTunnelGuard;
-use crate::portal::forward::Incoming;
+use crate::flow::forward::Incoming;
 use crate::protocol::{AuthTransport, FlowKind, encode_auth_frame};
 use crate::transport::{ClientTls, MorphTcpStream, PortalClientConfig};
 

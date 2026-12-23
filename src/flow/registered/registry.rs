@@ -14,7 +14,7 @@ use crate::transport::QuicConnection;
 
 use super::TlsConnection;
 
-pub(in crate::portal) type Transfer = oneshot::Sender<TlsConnection>;
+pub(crate) type Transfer = oneshot::Sender<TlsConnection>;
 
 enum EntryKind {
     Quic(Arc<QuicConnection>),
@@ -36,7 +36,7 @@ pub(crate) struct EgressRegistry {
 }
 
 impl EgressRegistry {
-    pub(in crate::portal) fn new(pending_max: usize) -> Self {
+    pub(crate) fn new(pending_max: usize) -> Self {
         Self {
             queue: Mutex::new(VecDeque::new()),
             available: Notify::new(),
@@ -44,18 +44,15 @@ impl EgressRegistry {
         }
     }
 
-    pub(in crate::portal) fn reserve_tls(&self) -> Option<OwnedSemaphorePermit> {
+    pub(crate) fn reserve_tls(&self) -> Option<OwnedSemaphorePermit> {
         self.pending.clone().try_acquire_owned().ok()
     }
 
-    pub(in crate::portal) fn register_quic(
-        self: &Arc<Self>,
-        q: Arc<QuicConnection>,
-    ) -> Registration {
+    pub(crate) fn register_quic(self: &Arc<Self>, q: Arc<QuicConnection>) -> Registration {
         self.register(EntryKind::Quic(q))
     }
 
-    pub(in crate::portal) fn register_tls(
+    pub(crate) fn register_tls(
         self: &Arc<Self>,
         sender: oneshot::Sender<Transfer>,
         expires_at: Instant,
@@ -120,7 +117,7 @@ impl EgressRegistry {
     }
 }
 
-pub(in crate::portal) struct Registration {
+pub(crate) struct Registration {
     registry: Arc<EgressRegistry>,
     identity: Arc<()>,
 }
@@ -141,5 +138,5 @@ pub(super) enum Selected {
 }
 
 #[cfg(test)]
-#[path = "../../tests/portal/egress/registry.rs"]
+#[path = "../../tests/flow/registered/registry.rs"]
 mod tests;

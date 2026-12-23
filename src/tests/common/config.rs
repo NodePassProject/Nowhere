@@ -159,6 +159,15 @@ fn invalid_quic_udp_queue_bytes_is_rejected_by_each_service_at_startup() {
 }
 
 #[test]
+fn invalid_portal_pending_limit_is_rejected_by_portal_and_egress() {
+    for role in ["portal", "egress"] {
+        for raw in ["0", "1024", "invalid"] {
+            assert_invalid_startup(role, "NOW_PORTAL_TLS_IDLE_MAX", std::ffi::OsStr::new(raw));
+        }
+    }
+}
+
+#[test]
 fn invalid_duration_is_rejected_by_each_service_at_startup() {
     for role in ["portal", "vector", "egress"] {
         for name in [

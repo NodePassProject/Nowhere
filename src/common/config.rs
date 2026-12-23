@@ -14,7 +14,6 @@ use tokio::sync::Semaphore;
 use url::Url;
 
 const DEFAULT_RATE_LIMIT: i32 = 0;
-pub(crate) const EGRESS_TLS_IDLE_TTL: Duration = Duration::from_secs(120);
 
 pub(crate) fn parse_rate(query: &HashMap<String, String>, name: &str) -> Result<i32> {
     let Some(value) = query.get(name) else {

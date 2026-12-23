@@ -12,9 +12,8 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
-use crate::common::{Buffers, RateLimiter};
-use crate::common::{Logger, OutboundDialer};
-use crate::portal::egress::EgressRegistry;
+use crate::common::{Buffers, Logger, OutboundDialer, RateLimiter, rate_limit_bytes_per_second};
+use crate::flow::registered::EgressRegistry;
 use crate::protocol::{FlowKind, SetupResult};
 use crate::telemetry::Stats;
 
@@ -28,12 +27,12 @@ pub(crate) enum Outlet {
 }
 
 pub(crate) struct Forwarder {
-    pub(crate) outbound: Outlet,
-    pub(crate) runtime: crate::portal::config::PortalRuntimeConfig,
+    outbound: Outlet,
+    pub(crate) runtime: crate::flow::ForwardRuntimeConfig,
     pub(crate) logger: Logger,
     pub(crate) stats: Arc<Stats>,
     pub(crate) buffers: Buffers,
-    pub(crate) rate: Option<Arc<RateLimiter>>,
+    rate: Option<Arc<RateLimiter>>,
     pub(crate) flows: Arc<Semaphore>,
     pub(crate) shutdown: CancellationToken,
 }
@@ -57,6 +56,29 @@ impl Drop for ActiveFlow {
 }
 
 impl Forwarder {
+    pub(crate) fn new(
+        runtime: crate::flow::ForwardRuntimeConfig,
+        outbound: Outlet,
+        logger: Logger,
+        rate_mbps: i32,
+        etar_mbps: i32,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            runtime,
+            outbound,
+            logger,
+            stats: Arc::new(Stats::default()),
+            buffers: Buffers::new(runtime.tcp_data_buf_size),
+            rate: RateLimiter::new(
+                rate_limit_bytes_per_second(rate_mbps) as i64,
+                rate_limit_bytes_per_second(etar_mbps) as i64,
+            )
+            .map(Arc::new),
+            flows: Arc::new(Semaphore::new(1024)),
+            shutdown: CancellationToken::new(),
+        })
+    }
+
     pub(crate) async fn serve(
         self: Arc<Self>,
         incoming: Incoming,
@@ -131,5 +153,5 @@ impl Forwarder {
 }
 
 #[cfg(test)]
-#[path = "../../tests/portal/forward/errors.rs"]
+#[path = "../../tests/flow/forward/mod.rs"]
 mod tests;

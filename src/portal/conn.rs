@@ -14,14 +14,12 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::flow::TcpTunnelGuard;
+use crate::flow::forward::Incoming;
+use crate::flow::{TcpTunnelGuard, registered::TlsConnection};
 use crate::protocol::{AUTH_EXPORTER_LABEL, AuthTransport, ConnectionRole, read_auth_frame};
 use crate::transport::{MorphTcpStream, QuicConnection};
 
-use super::{
-    PortalInner, admission::UnauthenticatedGuard, egress::TlsConnection, forward::Incoming,
-    prehello,
-};
+use super::{PortalInner, admission::UnauthenticatedGuard, prehello};
 
 pub(super) enum TcpOutcome {
     Closed,
@@ -164,7 +162,7 @@ pub(super) async fn tcp(
             wait_tls_claim(&mut stream, claimed, expires_at, &portal.forward.shutdown).await
         {
             drop(pending);
-            let _ = transfer.send(TlsConnection { stream, permit });
+            let _ = transfer.send(TlsConnection::new(stream, permit));
         }
         return Ok(TcpOutcome::Closed);
     }

@@ -36,6 +36,7 @@ submitting a change:
 ```sh
 cargo test --locked protocol::
 cargo test --locked portal::tests::
+cargo test --locked flow::
 cargo test --locked telemetry::
 ```
 
@@ -59,7 +60,7 @@ record the conditionally compiled test names and the boundaries they cover.
 ## Test layout
 
 All tests, fixtures and test helpers live under `src/tests/`. Production
-modules mount private test modules with `#[cfg(test)]` and `#[path]`. Test
+modules mount test modules with `#[cfg(test)]` and `#[path]`. Test
 helpers are compiled only for tests; regression cases exercise production codecs,
 connection paths and resource owners.
 
@@ -70,13 +71,14 @@ production component they exercise.
 
 | Location | Responsibility |
 |---|---|
-| `src/tests/common/` | Shared configuration, dialing, TLS and lifecycle helpers; nested SOCKS5 modules |
+| `src/tests/common/` | Shared configuration, dialing, TLS, buffers, rate limits and lifecycle helpers; nested SOCKS5 modules |
 | `src/tests/protocol/` | Authentication, frame codecs, Target validation, UDP reassembly, parser mutations and fixed vectors |
-| `src/tests/vector/` | Client configuration and carrier setup; nested SOCKS5 ingress and UDP framing |
-| `src/tests/portal/` | Listener admission and configuration; connection security, Egress ownership and forwarding matrices |
+| `src/tests/vector/` | Client configuration, Ember, Flow setup and SOCKS5 ingress |
+| `src/tests/portal/` | Listener admission and configuration; connection security, registration and forwarding matrices |
 | `src/tests/egress/` | Service construction and registered connection ordering |
-| `src/tests/transport/` | QUIC ownership, Full and Core Morph, flow control, buffering and statistics |
-| `src/tests/telemetry/` | Minimal statistics contract and endpoint privacy; nested IPC framing, registry and subscriber lifetimes |
+| `src/tests/transport/` | TLS and QUIC client connections, QUIC ownership and DATAGRAM delivery, Full and Core Morph, flow control |
+| `src/tests/flow/` | Shared runtime configuration, TCP and UDP tunnels, Flow setup and lifetimes, registered outlets, forwarding |
+| `src/tests/telemetry/` | Atomic traffic and active Flow statistics contract and endpoint privacy; nested IPC framing, registry and subscriber lifetimes |
 | `src/tests/toolbox/` | Key generation, certificate inspection, probe, status and diagnostics |
 | `src/tests/main/` | CLI dispatch, argument validation and secret redaction |
 
@@ -84,7 +86,28 @@ Cross-module integration tests live under the owning service. Portal's
 `mod.rs` provides the shared harness; `conn/`, `egress/` and `forward/`
 cover the service's connection, exit and forwarding boundaries. Shared fixtures
 usually use `support.rs` or `*_support.rs`; small test-only resource accessors
-may live in their component's test module.
+may live in their component's test module. Subprocess tests using `--exact`
+must verify that exactly one test passed as well as the exit status. Check
+the test names against `cargo test --all-targets --locked -- --list` when
+moving test modules.
+
+Production dependencies follow the module boundaries below. Test-only
+integration fixtures may exercise multiple roles.
+
+```text
+protocol    -> (none)
+common      -> protocol
+transport   -> common, protocol
+telemetry   -> common
+flow        -> common, protocol, telemetry, transport
+vector      -> common, flow, protocol, telemetry, transport
+portal      -> common, flow, protocol, telemetry, transport
+egress      -> common, flow, protocol, telemetry, transport
+toolbox     -> common, protocol, telemetry, transport, vector
+```
+
+Keep shared Flow and carrier components independent of the service roles.
+Toolbox reuses the Vector client for authenticated probes.
 
 Rust files begin with the copyright notice, SPDX identifier and a `//!` module
 purpose. Keep JSON fixtures valid JSON; describe their contract in this guide and in

@@ -1,13 +1,13 @@
 // Copyright (C) 2026 NodePassProject <https://github.com/NodePassProject>
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Portal startup configuration snapshot tests.
+//! Shared forwarding startup configuration snapshot tests.
 
 use std::collections::HashMap;
 
 use super::*;
 
-fn parse(values: &[(&str, &str)]) -> anyhow::Result<PortalRuntimeConfig> {
+fn parse(values: &[(&str, &str)]) -> anyhow::Result<ForwardRuntimeConfig> {
     let values = values
         .iter()
         .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
@@ -15,7 +15,7 @@ fn parse(values: &[(&str, &str)]) -> anyhow::Result<PortalRuntimeConfig> {
     let mut source = |name: &str| Ok(values.get(name).cloned());
     let url = url::Url::parse("portal://0123456789abcdef0123456789abcdef@localhost:2000")?;
     let handshake_timeout = crate::common::read_handshake_timeout(&mut source, &url)?;
-    PortalRuntimeConfig::from_source(source, handshake_timeout)
+    ForwardRuntimeConfig::from_source(source, handshake_timeout)
 }
 
 #[test]

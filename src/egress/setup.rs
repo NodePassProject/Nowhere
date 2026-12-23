@@ -7,16 +7,12 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use tokio::sync::Semaphore;
-use tokio_util::sync::CancellationToken;
 use url::Url;
 
-use crate::common::{Buffers, RateLimiter};
 use crate::common::{DialPolicy, Logger, OutboundDialer, parse_rate, query_first};
-use crate::portal::forward::{Forwarder, Outlet};
+use crate::flow::forward::{Forwarder, Outlet};
 use crate::protocol::Credentials;
-use crate::telemetry::Stats;
-use crate::transport::MorphKeys;
-use crate::transport::{ClientTls, PortalClientConfig};
+use crate::transport::{ClientTls, MorphKeys, PortalClientConfig};
 
 use super::Egress;
 
@@ -36,8 +32,7 @@ impl Egress {
         let credentials = Credentials::new(&url)?;
         let upload = parse_rate(&query, "rate")?;
         let download = parse_rate(&query, "etar")?;
-        let runtime =
-            crate::portal::config::PortalRuntimeConfig::from_env(config.handshake_timeout)?;
+        let runtime = crate::flow::ForwardRuntimeConfig::from_env(config.handshake_timeout)?;
         let tls = ClientTls::new(&config)?;
         let dial = DialPolicy::from_query(&query)?;
         let effective = format!(
@@ -53,20 +48,13 @@ impl Egress {
         } else {
             128
         };
-        let forward = Arc::new(Forwarder {
+        let forward = Forwarder::new(
             runtime,
-            outbound: Outlet::Network(Arc::new(OutboundDialer::new(dial, None))),
+            Outlet::Network(Arc::new(OutboundDialer::new(dial, None))),
             logger,
-            stats: Arc::new(Stats::default()),
-            buffers: Buffers::new(runtime.tcp_data_buf_size),
-            rate: RateLimiter::new(
-                crate::common::rate_limit_bytes_per_second(upload) as i64,
-                crate::common::rate_limit_bytes_per_second(download) as i64,
-            )
-            .map(Arc::new),
-            flows: Arc::new(Semaphore::new(1024)),
-            shutdown: CancellationToken::new(),
-        });
+            upload,
+            download,
+        );
         Ok(Self {
             config,
             credentials,
@@ -77,10 +65,6 @@ impl Egress {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/egress/setup.rs"]
-mod tests;
 
 fn tls_pool_max_from_env() -> Result<usize> {
     match std::env::var("NOW_EGRESS_TLS_POOL_MAX") {
@@ -102,3 +86,7 @@ fn parse_tls_pool_max(raw: &str) -> Result<usize> {
     }
     Ok(value)
 }
+
+#[cfg(test)]
+#[path = "../tests/egress/setup.rs"]
+mod tests;

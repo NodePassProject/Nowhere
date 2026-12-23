@@ -7,24 +7,18 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use tokio::sync::Semaphore;
-use tokio_util::sync::CancellationToken;
 use url::Url;
 
-use crate::common::{Buffers, RateLimiter};
 use crate::common::{
     DialPolicy, Logger, OutboundDialer, ServiceEndpoint, SocksConfig,
-    new_server_configs_with_reload_interval, parse_rate, query_first, rate_limit_bytes_per_second,
-    resolve_bind_addrs,
+    new_server_configs_with_reload_interval, parse_rate, query_first, resolve_bind_addrs,
 };
+use crate::flow::forward::{Forwarder, Outlet};
+use crate::flow::{ForwardRuntimeConfig, registered::EgressRegistry};
 use crate::protocol::Credentials;
-use crate::telemetry::Stats;
 use crate::transport::{MorphKeys, parse_morph};
 
-use super::{
-    Portal, PortalInner, admission,
-    egress::EgressRegistry,
-    forward::{Forwarder, Outlet},
-};
+use super::{Portal, PortalInner, admission};
 
 const PORTAL_QUERY_PARAMETERS: &[&str] = &[
     "tls", "crt", "key", "rate", "etar", "dial", "dial4", "dial6", "morph", "grade", "cipher",
@@ -48,7 +42,7 @@ impl Portal {
         let credentials = Credentials::for_service(&url, "Portal listener")?;
         let handshake_timeout =
             crate::common::read_handshake_timeout(&mut crate::common::env_value, &url)?;
-        let runtime = super::config::PortalRuntimeConfig::from_env(handshake_timeout)?;
+        let runtime = ForwardRuntimeConfig::from_env(handshake_timeout)?;
         let morph_keys = morph
             .map(|(grade, cipher)| MorphKeys::from_url(&url, cipher, grade))
             .transpose()?;
@@ -99,20 +93,7 @@ impl Portal {
             Some(registry) => Outlet::Egress(registry.clone()),
             None => Outlet::Network(Arc::new(OutboundDialer::new(dial, socks))),
         };
-        let forward = Arc::new(Forwarder {
-            runtime,
-            outbound,
-            logger,
-            stats: Arc::new(Stats::default()),
-            buffers: Buffers::new(runtime.tcp_data_buf_size),
-            rate: RateLimiter::new(
-                rate_limit_bytes_per_second(rate) as i64,
-                rate_limit_bytes_per_second(etar) as i64,
-            )
-            .map(Arc::new),
-            flows: Arc::new(Semaphore::new(1024)),
-            shutdown: CancellationToken::new(),
-        });
+        let forward = Forwarder::new(runtime, outbound, logger, rate, etar);
         Ok(Self {
             inner: Arc::new(PortalInner {
                 credentials,

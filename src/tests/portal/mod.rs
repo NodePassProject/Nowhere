@@ -20,6 +20,16 @@ use super::*;
 
 const KEY: &str = "0123456789abcdef0123456789abcdef";
 
+impl Portal {
+    pub(crate) fn test_forward(&self) -> &Arc<Forwarder> {
+        &self.inner.forward
+    }
+
+    pub(crate) fn test_forward_mut(&mut self) -> &mut Arc<Forwarder> {
+        &mut Arc::get_mut(&mut self.inner).unwrap().forward
+    }
+}
+
 struct Harness {
     inner: Arc<PortalInner>,
     tcp: std::net::SocketAddr,
@@ -63,7 +73,7 @@ impl Harness {
         out: &str,
         morph: bool,
         host: &str,
-        configure: impl FnOnce(&mut PortalRuntimeConfig),
+        configure: impl FnOnce(&mut ForwardRuntimeConfig),
     ) -> Self {
         Self::configured_cipher(out, morph, host, "chacha", configure).await
     }
@@ -73,7 +83,7 @@ impl Harness {
         morph: bool,
         host: &str,
         cipher: &'static str,
-        configure: impl FnOnce(&mut PortalRuntimeConfig),
+        configure: impl FnOnce(&mut ForwardRuntimeConfig),
     ) -> Self {
         let portal = Portal::new(
             Url::parse(&format!(
@@ -173,12 +183,12 @@ impl Drop for Harness {
     }
 }
 
-pub(super) async fn quic_forwarder() -> (
+pub(crate) async fn quic_forwarder() -> (
     quinn::Endpoint,
     quinn::Endpoint,
     quinn::Connection,
     Arc<crate::transport::QuicConnection>,
-    Arc<crate::portal::forward::Forwarder>,
+    Arc<crate::flow::forward::Forwarder>,
 ) {
     let portal = Portal::new(
         Url::parse(&format!("portal://{KEY}@127.0.0.1:2000?morph=0")).unwrap(),

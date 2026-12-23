@@ -20,7 +20,7 @@ async fn borrowed_target_halves_release_buffers_on_half_close_and_cancel() {
             Logger,
         )
         .unwrap();
-        let forward = portal.inner.forward.clone();
+        let forward = portal.test_forward().clone();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let target = Target::ip(listener.local_addr().unwrap()).unwrap();
         let (incoming, mut client) = tokio::io::duplex(64);

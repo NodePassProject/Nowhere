@@ -97,7 +97,7 @@ fn egress_bridge(
         crate::common::Logger,
     )
     .unwrap();
-    let forward = &mut Arc::get_mut(&mut portal.inner).unwrap().forward;
+    let forward = portal.test_forward_mut();
     Arc::get_mut(forward).unwrap().runtime.udp_idle_timeout = idle;
     let (input, client) = tokio::io::duplex(4096);
     let (output, egress) = tokio::io::duplex(4096);
@@ -250,15 +250,12 @@ async fn socks_target_receiver_preserves_address_and_releases_storage_before_wai
 #[tokio::test]
 async fn blocked_download_retains_only_the_payload_and_still_cancels_or_times_out() {
     for timeout in [false, true] {
-        let portal = crate::Portal::new(
+        let mut portal = crate::Portal::new(
             url::Url::parse("portal://0123456789abcdef0123456789abcdef@127.0.0.1:2000").unwrap(),
             crate::common::Logger,
         )
         .unwrap();
-        let mut inner = portal.inner;
-        let forward =
-            std::sync::Arc::get_mut(&mut std::sync::Arc::get_mut(&mut inner).unwrap().forward)
-                .unwrap();
+        let forward = Arc::get_mut(portal.test_forward_mut()).unwrap();
         forward.runtime.udp_idle_timeout = Duration::from_millis(100);
         let socket = OutboundDialer::new("127.0.0.1".into(), None)
             .open_udp(Duration::from_secs(1))

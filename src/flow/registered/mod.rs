@@ -23,11 +23,11 @@ use self::registry::Selected;
 
 pub(crate) use self::registry::EgressRegistry;
 
-pub(super) type TlsStream = tokio_rustls::server::TlsStream<MorphTcpStream<tokio::net::TcpStream>>;
+type TlsStream = tokio_rustls::server::TlsStream<MorphTcpStream<tokio::net::TcpStream>>;
 
-pub(super) struct TlsConnection {
-    pub(super) stream: TlsStream,
-    pub(super) permit: OwnedSemaphorePermit,
+pub(crate) struct TlsConnection {
+    stream: TlsStream,
+    permit: OwnedSemaphorePermit,
 }
 
 struct PermitIo<T> {
@@ -65,6 +65,10 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for PermitIo<T> {
 }
 
 impl TlsConnection {
+    pub(crate) fn new(stream: TlsStream, permit: OwnedSemaphorePermit) -> Self {
+        Self { stream, permit }
+    }
+
     fn into_parts(self) -> (BoxReader, BoxWriter) {
         let permit = Arc::new(self.permit);
         let (reader, writer) = tokio::io::split(self.stream);
@@ -81,7 +85,7 @@ impl TlsConnection {
     }
 }
 
-pub(crate) async fn open_tcp(registry: &EgressRegistry, target: &Target) -> Result<TcpTunnel> {
+pub(super) async fn open_tcp(registry: &EgressRegistry, target: &Target) -> Result<TcpTunnel> {
     match registry.claim().await? {
         Selected::Quic(q) => {
             let (send, recv) = open(&q, FlowRequest::Tcp(target)).await?;
@@ -111,7 +115,7 @@ pub(crate) async fn open_tcp(registry: &EgressRegistry, target: &Target) -> Resu
     }
 }
 
-pub(crate) async fn open_udp(
+pub(super) async fn open_udp(
     registry: &EgressRegistry,
     stats: Arc<Stats>,
     handshake_timeout: Duration,

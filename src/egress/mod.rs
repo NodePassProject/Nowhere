@@ -11,7 +11,7 @@ mod tls;
 
 use std::sync::Arc;
 
-use crate::portal::forward::Forwarder;
+use crate::flow::forward::Forwarder;
 use crate::protocol::Credentials;
 use crate::transport::{ClientTls, PortalClientConfig};
 

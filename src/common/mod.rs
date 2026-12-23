@@ -17,7 +17,7 @@ mod tls;
 
 pub(crate) use buffers::{Buffers, get_udp_buffer, reserve_bounded};
 pub(crate) use config::{
-    EGRESS_TLS_IDLE_TTL, decode_query_component, env_value, first_raw_query_value, parse_rate,
+    decode_query_component, env_value, first_raw_query_value, parse_rate,
     query_first_with_unlisted, read_duration, read_handshake_timeout, read_quic_udp_queue_bytes,
     read_tcp_data_buf_size, read_usize, validate_timeout_env, validate_timeouts,
 };

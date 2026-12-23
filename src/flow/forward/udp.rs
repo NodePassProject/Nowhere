@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::common::{OutboundUdpSocket, UdpSendState};
 use crate::flow::UdpTunnel;
-use crate::portal::egress;
+use crate::flow::registered;
 use crate::protocol::SetupResult;
 
 use super::{ActiveFlow, Forwarder, Incoming, Outlet};
@@ -29,7 +29,11 @@ impl Forwarder {
                     .map(UdpTarget::Network),
                 Outlet::Egress(registry) => tokio::time::timeout(
                     crate::common::flow_setup_timeout(),
-                    egress::open_udp(registry, self.stats.clone(), self.runtime.handshake_timeout),
+                    registered::open_udp(
+                        registry,
+                        self.stats.clone(),
+                        self.runtime.handshake_timeout,
+                    ),
                 )
                 .await
                 .context("Egress UDP setup timeout")?
@@ -233,5 +237,5 @@ async fn relay_udp(
 }
 
 #[cfg(test)]
-#[path = "../../tests/portal/forward/udp.rs"]
+#[path = "../../tests/flow/forward/udp.rs"]
 mod tests;

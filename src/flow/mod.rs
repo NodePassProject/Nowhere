@@ -3,7 +3,10 @@
 
 //! Shared business flows and forwarding.
 
+mod config;
 mod error;
+pub(crate) mod forward;
+pub(crate) mod registered;
 mod setup;
 mod tcp;
 mod udp;
@@ -14,6 +17,7 @@ use std::sync::Arc;
 use crate::telemetry::Stats;
 use crate::transport::{AsyncReadAny, AsyncWriteAny};
 
+pub(crate) use config::ForwardRuntimeConfig;
 pub(crate) use error::{OpenFlowError, is_normal_close};
 pub(crate) use setup::{read_ready, write_start};
 pub(crate) use tcp::{TcpTunnel, TcpTunnelGuard, wait_connection_closed};
