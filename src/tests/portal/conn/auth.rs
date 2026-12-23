@@ -83,8 +83,8 @@ async fn tls_replay_fails_on_fresh_and_resumed_connections() {
 async fn tls_replay(morph: bool) {
     let h = Harness::new("direct", morph).await;
     let url = h.url("vector", "tcp", morph);
-    let (config, credentials) = PortalClientConfig::from_probe_url(&url).unwrap();
-    let tls = crate::vector::tls::ClientTls::new(&config).unwrap();
+    let (config, credentials) = crate::vector::config::parse_probe_url(&url).unwrap();
+    let tls = crate::transport::ClientTls::new(&config).unwrap();
     let (mut first, exporter) = tls
         .connect_tcp(
             &h.tcp.to_string(),
@@ -166,7 +166,7 @@ async fn tls_replay(morph: bool) {
     authenticated.shutdown().await.unwrap();
     authenticated.read_to_end(&mut Vec::new()).await.unwrap();
     drop(authenticated);
-    let fresh_tls = crate::vector::tls::ClientTls::new(&config).unwrap();
+    let fresh_tls = crate::transport::ClientTls::new(&config).unwrap();
     let (mut fresh, _) = fresh_tls
         .connect_tcp(
             &h.tcp.to_string(),

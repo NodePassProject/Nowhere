@@ -20,8 +20,8 @@ use crate::common::{
     wrap_socks_datagram, write_reply,
 };
 use crate::protocol::UDP_HEADER_LEN;
+use crate::transport::CarrierMode;
 use crate::vector::VectorInner;
-use crate::vector::config::CarrierMode;
 use crate::vector::udp_flow::{ReceivedUdpPacket, UdpTunnel, open_udp};
 
 pub(super) async fn run_udp_association(

@@ -83,8 +83,8 @@ async fn wrong_morph_key_is_silent_until_deadline() {
     let mut url = h.url("vector", "tcp", true);
     url.set_username("ffffffffffffffffffffffffffffffff")
         .unwrap();
-    let (config, _) = PortalClientConfig::from_probe_url(&url).unwrap();
-    let tls = crate::vector::tls::ClientTls::new(&config).unwrap();
+    let (config, _) = crate::vector::config::parse_probe_url(&url).unwrap();
+    let tls = crate::transport::ClientTls::new(&config).unwrap();
     let start = Instant::now();
     let endpoint = h.tcp.to_string();
     let result = tls.connect_tcp(

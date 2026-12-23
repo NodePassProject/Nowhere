@@ -3,8 +3,12 @@
 
 //! Vector carrier selection, defaults, query validation, and effective configuration tests.
 
+use std::collections::HashMap;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStringExt;
+use std::time::Duration;
+
+use crate::transport::CarrierMode;
 
 use super::*;
 
@@ -55,7 +59,7 @@ fn recognized_invalid_values_and_missing_ingress_fail() {
         VectorConfig::from_url(&url).unwrap_err().to_string(),
         "Vector configuration: in parameter is required"
     );
-    assert!(PortalClientConfig::from_probe_url(&url).is_ok());
+    assert!(crate::vector::config::parse_probe_url(&url).is_ok());
 }
 
 #[test]
@@ -115,7 +119,7 @@ fn endpoint_selects_one_carrier_and_address_family() {
         assert!(!config.effective_url().contains("net="));
     }
     let url = Url::parse(&format!("vector://{KEY}@localhost/tcp:2000/udp:2001")).unwrap();
-    let error = PortalClientConfig::from_probe_url(&url).unwrap_err();
+    let error = crate::vector::config::parse_probe_url(&url).unwrap_err();
     assert!(error.to_string().contains("exactly one carrier"));
 }
 
@@ -132,22 +136,7 @@ fn ingress_credentials_split_before_single_decode_and_are_redacted() {
         ("a:b", "p%40ss")
     );
     assert!(!config.effective_url().contains("p%40ss"));
-    assert!(PortalClientConfig::from_probe_url(&url).is_ok());
-}
-
-#[test]
-fn morph_defaults_on_and_honors_explicit_values() {
-    for scheme in ["vector", "egress", "nowhere"] {
-        for (query, enabled) in [("", true), ("morph=0", false), ("morph=1", true)] {
-            let url = Url::parse(&format!(
-                "{scheme}://0123456789abcdef0123456789abcdef@localhost:2000?{query}"
-            ))
-            .unwrap();
-            let query = query_first(&url, &["morph"]).unwrap();
-            let config = PortalClientConfig::parse(&url, &query).unwrap();
-            assert_eq!(config.morph_keys.is_some(), enabled, "{url}");
-        }
-    }
+    assert!(crate::vector::config::parse_probe_url(&url).is_ok());
 }
 
 #[test]
@@ -169,7 +158,7 @@ fn handshake_timeout_is_saved_per_vector_and_inherited_by_probe_and_fingerprint(
                     "0".repeat(64)
                 ))
                 .unwrap();
-                let (probe, _) = PortalClientConfig::from_probe_url(&url).unwrap();
+                let (probe, _) = crate::vector::config::parse_probe_url(&url).unwrap();
                 let share = Url::parse(&format!(
                     "nowhere://{key}@127.0.0.1:2000?net={carrier}&morph={morph}"
                 ))
@@ -204,7 +193,7 @@ fn probe_and_fingerprint_reject_invalid_shared_keys_without_leaking_them() {
                 let url =
                     Url::parse(&format!("{scheme}://{key}@localhost:2000?morph={morph}")).unwrap();
                 let error = if scheme == "vector" {
-                    PortalClientConfig::from_probe_url(&url).map(|(config, _)| config)
+                    crate::vector::config::parse_probe_url(&url).map(|(config, _)| config)
                 } else {
                     PortalClientConfig::from_fingerprint_url(&url)
                 }
@@ -228,7 +217,7 @@ fn probe_and_fingerprint_use_decoded_key_bytes() {
         "nowhere://{encoded}@localhost:2000?morph=1#Display%20Name"
     ))
     .unwrap();
-    let (probe, credentials) = PortalClientConfig::from_probe_url(&probe).unwrap();
+    let (probe, credentials) = crate::vector::config::parse_probe_url(&probe).unwrap();
     let fingerprint = PortalClientConfig::from_fingerprint_url(&share).unwrap();
     assert_eq!(
         credentials,
@@ -380,7 +369,7 @@ fn morph_prelude_validation_child() {
             for (role, error, env) in [
                 (
                     "probe",
-                    PortalClientConfig::from_probe_url(&vector).err(),
+                    crate::vector::config::parse_probe_url(&vector).err(),
                     client_env,
                 ),
                 (

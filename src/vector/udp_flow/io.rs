@@ -10,10 +10,11 @@ use anyhow::{Result, bail};
 use bytes::{Bytes, BytesMut};
 use tokio::io::AsyncWriteExt;
 
-use crate::common::{BudgetedDatagram, UdpDatagramSend};
+use crate::common::BudgetedDatagram;
 use crate::protocol::{
     UDP_HEADER_LEN, UDP_PACKET_MAX, decode_target_ref, encode_udp_data_header, write_udp_packet,
 };
+use crate::transport::UdpDatagramSend;
 
 use super::{UdpReceiveTransport, UdpSendTransport, UdpTunnelReceiver, UdpTunnelSender};
 
@@ -50,7 +51,7 @@ impl UdpTunnelSender {
                 id,
                 packet_id,
             } => {
-                crate::common::send_quic_udp_packet(
+                crate::transport::send_quic_udp_packet(
                     &connection.connection,
                     *id,
                     packet_id,

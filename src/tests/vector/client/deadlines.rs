@@ -5,7 +5,7 @@
 
 use tokio::io::AsyncReadExt;
 
-use crate::transport::MorphTcpStream;
+use crate::transport::{MorphTcpStream, connect_quic};
 
 use super::*;
 
@@ -34,7 +34,7 @@ async fn tls_tcp_and_udp_share_handshake_and_ready_budget() {
         .unwrap();
         let pin = crate::tls_test_support::server_certificate_pin(&tls);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let (config, credentials) = PortalClientConfig::from_probe_url(
+        let (config, credentials) = crate::vector::config::parse_probe_url(
             &url::Url::parse(&format!(
                 "vector://0123456789abcdef0123456789abcdef@{}/tcp:{}?morph=0&pin={pin}",
                 listener.local_addr().unwrap().ip(),

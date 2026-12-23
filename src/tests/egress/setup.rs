@@ -18,7 +18,7 @@ fn endpoint_accepts_one_carrier_or_a_compact_quic_port() {
             Logger,
         )
         .unwrap();
-        assert_eq!(egress.config.net, crate::vector::config::CarrierMode::Udp);
+        assert_eq!(egress.config.net, crate::transport::CarrierMode::Udp);
         assert_eq!(egress.config.endpoint(), endpoint);
     }
     let tls = Egress::new(
@@ -29,7 +29,7 @@ fn endpoint_accepts_one_carrier_or_a_compact_quic_port() {
         Logger,
     )
     .unwrap();
-    assert_eq!(tls.config.net, crate::vector::config::CarrierMode::Tcp);
+    assert_eq!(tls.config.net, crate::transport::CarrierMode::Tcp);
     assert!(tls.effective.contains("rate=13&etar=7"));
     {
         let endpoint = "localhost/tcp:2000/udp:2001";
@@ -56,7 +56,7 @@ fn fixed_quic_and_effective_defaults_ignore_unknown_options_and_hide_credentials
         Logger,
     )
     .unwrap();
-    assert_eq!(egress.config.net, crate::vector::config::CarrierMode::Udp);
+    assert_eq!(egress.config.net, crate::transport::CarrierMode::Udp);
     assert_eq!(egress.config.dial_policy, DialPolicy::default());
     let effective = Url::parse(&egress.effective).unwrap();
     assert_eq!(effective.scheme(), "egress");

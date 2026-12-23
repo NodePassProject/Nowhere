@@ -13,7 +13,8 @@ use url::Url;
 use crate::common::shutdown_timeout;
 use crate::protocol::{Carrier, Credentials, SetupResult, Target};
 use crate::telemetry::Stats;
-use crate::vector::{PortalClient, PortalClientConfig};
+use crate::transport::PortalClientConfig;
+use crate::vector::PortalClient;
 
 use super::diagnostic::connection_failure_reason;
 use super::format::{format_duration, panel};
@@ -35,7 +36,7 @@ pub(crate) struct ProbeReport {
 
 impl ProbeClient {
     pub(crate) fn parse(url: &Url) -> Result<Self> {
-        let (config, credentials) = PortalClientConfig::from_probe_url(url)?;
+        let (config, credentials) = crate::vector::config::parse_probe_url(url)?;
         Ok(Self {
             config,
             credentials,

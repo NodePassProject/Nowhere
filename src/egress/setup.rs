@@ -16,7 +16,7 @@ use crate::portal::forward::{Forwarder, Outlet};
 use crate::protocol::Credentials;
 use crate::telemetry::Stats;
 use crate::transport::MorphKeys;
-use crate::vector::{PortalClientConfig, tls::ClientTls};
+use crate::transport::{ClientTls, PortalClientConfig};
 
 use super::Egress;
 
@@ -48,7 +48,7 @@ impl Egress {
             dial.to_string().replace(' ', "&"),
             MorphKeys::effective_query(config.morph_keys.as_ref())
         );
-        let tls_pool_max = if config.net == crate::vector::config::CarrierMode::Tcp {
+        let tls_pool_max = if config.net == crate::transport::CarrierMode::Tcp {
             tls_pool_max_from_env()?
         } else {
             128

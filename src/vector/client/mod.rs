@@ -25,11 +25,8 @@ use crate::telemetry::Stats;
 use crate::transport::QuicConnection;
 
 use self::ember::Ember;
-use super::config::CarrierMode;
-use super::tls::ClientTls;
-use super::{BoxReader, BoxWriter, OpenFlowError, PortalClientConfig, TcpTunnel, TcpTunnelGuard};
-
-pub(crate) use self::quic::connect_quic;
+use super::{BoxReader, BoxWriter, OpenFlowError, TcpTunnel, TcpTunnelGuard};
+use crate::transport::{CarrierMode, ClientTls, PortalClientConfig};
 
 type TlsFlow = (BoxReader, BoxWriter, TcpTunnelGuard);
 

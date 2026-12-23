@@ -6,14 +6,14 @@
 use anyhow::{Context, Result};
 use url::Url;
 
-use crate::vector::PortalClientConfig;
+use crate::transport::PortalClientConfig;
 
 use super::diagnostic::connection_failure_reason;
 
 pub async fn fingerprint(url: Url) -> Result<()> {
     let config =
         PortalClientConfig::from_fingerprint_url(&url).context("invalid nowhere share link")?;
-    let fingerprint = crate::vector::fetch_certificate_fingerprint(&config)
+    let fingerprint = crate::transport::fetch_certificate_fingerprint(&config)
         .await
         .map_err(|error| {
             anyhow::anyhow!(

@@ -318,7 +318,7 @@ fn quic_service_has_no_ember() {
         "00".repeat(32),
     ))
     .unwrap();
-    let (config, credentials) = PortalClientConfig::from_probe_url(&url).unwrap();
+    let (config, credentials) = crate::vector::config::parse_probe_url(&url).unwrap();
     let client = PortalClient::for_service(
         config,
         &credentials,

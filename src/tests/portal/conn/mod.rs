@@ -17,11 +17,10 @@ use crate::protocol::{AuthTransport, encode_auth_frame, read_setup_result};
 use super::*;
 
 async fn connect(h: &Harness) -> (quinn::Endpoint, quinn::Connection) {
-    let (config, _) = PortalClientConfig::from_probe_url(&h.url("vector", "udp", false)).unwrap();
-    let tls = crate::vector::tls::ClientTls::new(&config).unwrap();
-    crate::vector::client::connect_quic(&config, &tls)
-        .await
-        .unwrap()
+    let (config, _) =
+        crate::vector::config::parse_probe_url(&h.url("vector", "udp", false)).unwrap();
+    let tls = crate::transport::ClientTls::new(&config).unwrap();
+    crate::transport::connect_quic(&config, &tls).await.unwrap()
 }
 
 fn tag(q: &quinn::Connection, egress: bool) -> [u8; 16] {

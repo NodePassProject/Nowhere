@@ -204,7 +204,7 @@ impl Drop for UdpTunnel {
 pub(crate) async fn open_udp(
     client: Arc<PortalClient>,
 ) -> std::result::Result<UdpTunnel, OpenFlowError> {
-    if client.config.net == super::config::CarrierMode::Tcp {
+    if client.config.net == crate::transport::CarrierMode::Tcp {
         let (reader, writer, guard) = client.open_tls_flow(FlowRequest::Udp).await?;
         Ok(UdpTunnel::stream(
             reader,

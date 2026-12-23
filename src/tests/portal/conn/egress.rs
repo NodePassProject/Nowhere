@@ -293,8 +293,8 @@ async fn tls_register(
     h: &Harness,
 ) -> tokio_rustls::client::TlsStream<crate::transport::MorphTcpStream<tokio::net::TcpStream>> {
     let (config, credentials) =
-        PortalClientConfig::from_probe_url(&h.url("vector", "tcp", false)).unwrap();
-    let tls = crate::vector::tls::ClientTls::new(&config).unwrap();
+        crate::vector::config::parse_probe_url(&h.url("vector", "tcp", false)).unwrap();
+    let tls = crate::transport::ClientTls::new(&config).unwrap();
     let (mut stream, exporter) = tls
         .connect_tcp(
             &h.tcp.to_string(),

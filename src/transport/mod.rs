@@ -1,13 +1,20 @@
 // Copyright (C) 2026 NodePassProject <https://github.com/NodePassProject>
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Transport support primitives for buffers, rate limits, and counters.
+//! Transport connections, Morph, flow control, and asynchronous I/O.
 
+mod client;
+mod datagram;
 mod morph;
 mod owned_io;
 mod quic;
 mod quic_runtime;
 
+pub(crate) use client::{
+    CarrierMode, ClientTls, PortalClientConfig, connect_quic, fetch_certificate_fingerprint,
+    require_quic_nw3,
+};
+pub(crate) use datagram::{UdpDatagramSend, send_quic_udp_packet};
 pub(crate) use morph::{
     AuthenticatedPrelude, ClientPrelude, MorphKeys, MorphTcpStream, UdpRole, configure_morph_mtu,
     morph_endpoint_config, parse_morph, validate_tcp_prelude_env, validate_udp_prelude_env,

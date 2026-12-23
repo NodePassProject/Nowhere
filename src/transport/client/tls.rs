@@ -1,7 +1,7 @@
 // Copyright (C) 2026 NodePassProject <https://github.com/NodePassProject>
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Shared TLS 1.3 client policy for Vector's TCP and QUIC carriers.
+//! Shared TLS 1.3 client policy for TCP and QUIC carriers.
 
 use std::fmt;
 use std::sync::Arc;
@@ -22,12 +22,10 @@ use tokio::time::timeout;
 use tokio_rustls::{TlsConnector, client::TlsStream};
 
 use crate::common::{AddressFamily, certificate_sha256, dial_tcp_with_policy};
-use crate::protocol::{ALPN, TLS_EXPORTER_LEN, TlsExporter};
+use crate::protocol::{ALPN, AUTH_EXPORTER_LABEL, TLS_EXPORTER_LEN, TlsExporter};
 use crate::transport::{ClientPrelude, MorphKeys, MorphTcpStream};
 
 use super::config::PortalClientConfig;
-
-pub(crate) use crate::protocol::AUTH_EXPORTER_LABEL as EXPORTER_LABEL;
 
 #[derive(Clone)]
 pub(crate) struct ClientTls {
@@ -146,7 +144,7 @@ impl ClientTls {
         let mut exporter = [0u8; TLS_EXPORTER_LEN];
         tls.get_ref()
             .1
-            .export_keying_material(&mut exporter, EXPORTER_LABEL, Some(&[]))
+            .export_keying_material(&mut exporter, AUTH_EXPORTER_LABEL, Some(&[]))
             .context("vector::tls::connect_tcp: TLS exporter failed")?;
         Ok((tls, exporter))
     }
@@ -299,5 +297,5 @@ impl ServerCertVerifier for FingerprintCertificateInspection {
 }
 
 #[cfg(test)]
-#[path = "../tests/vector/tls.rs"]
+#[path = "../../tests/transport/client/tls.rs"]
 mod tests;

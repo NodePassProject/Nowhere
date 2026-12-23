@@ -238,8 +238,8 @@ fn invalid_duration_startup_child() {
         "portal" => crate::Portal::new(url, crate::Logger).err(),
         "vector" => crate::Vector::new(url, crate::Logger).err(),
         "egress" => crate::Egress::new(url, crate::Logger).err(),
-        "probe" => crate::vector::PortalClientConfig::from_probe_url(&url).err(),
-        "fingerprint" => crate::vector::PortalClientConfig::from_fingerprint_url(&url).err(),
+        "probe" => crate::vector::config::parse_probe_url(&url).err(),
+        "fingerprint" => crate::transport::PortalClientConfig::from_fingerprint_url(&url).err(),
         _ => panic!("invalid test role"),
     }
     .expect("invalid configuration did not stop startup");

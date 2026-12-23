@@ -24,7 +24,7 @@ use crate::protocol::{
 };
 use crate::telemetry::Stats;
 use crate::transport::MorphTcpStream;
-use crate::vector::{BoxReader, BoxWriter, OpenFlowError, PortalClientConfig, TcpTunnelGuard};
+use crate::vector::{BoxReader, BoxWriter, OpenFlowError, TcpTunnelGuard};
 
 use super::*;
 
@@ -67,7 +67,7 @@ impl Fixture {
             listener.local_addr().unwrap().port(),
         ))
         .unwrap();
-        let (config, credentials) = PortalClientConfig::from_probe_url(&url).unwrap();
+        let (config, credentials) = crate::vector::config::parse_probe_url(&url).unwrap();
         let stats = Arc::new(Stats::default());
         let shutdown = CancellationToken::new();
         let mut client = if service {

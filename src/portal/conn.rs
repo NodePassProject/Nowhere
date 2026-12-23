@@ -230,7 +230,7 @@ async fn quic_authenticated(
     connection: quinn::Connection,
     admission: UnauthenticatedGuard,
 ) -> Result<()> {
-    crate::vector::tls::require_quic_nw3(&connection)?;
+    crate::transport::require_quic_nw3(&connection)?;
     let authentication = tokio::time::timeout(portal.runtime.handshake_timeout, async {
         let authentication = async {
             let (send, mut recv) = connection.accept_bi().await?;

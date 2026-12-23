@@ -48,11 +48,11 @@ async fn quic_pair() -> (
         server.local_addr().unwrap().port()
     ))
     .unwrap();
-    let (config, _) = crate::vector::PortalClientConfig::from_probe_url(&client_url).unwrap();
-    let tls = crate::vector::tls::ClientTls::new(&config).unwrap();
+    let (config, _) = crate::vector::config::parse_probe_url(&client_url).unwrap();
+    let tls = crate::transport::ClientTls::new(&config).unwrap();
     let accept = async { server.accept().await.unwrap().await.unwrap() };
     let (client, server_connection) =
-        tokio::join!(crate::vector::client::connect_quic(&config, &tls), accept);
+        tokio::join!(crate::transport::connect_quic(&config, &tls), accept);
     let (endpoint, connection) = client.unwrap();
     (
         server,

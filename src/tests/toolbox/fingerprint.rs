@@ -81,7 +81,7 @@ fn fingerprint_share_links_decode_keys_and_ignore_display_names_and_flow_options
     ).unwrap();
     let config = PortalClientConfig::from_fingerprint_url(&url).unwrap();
     assert_eq!(config.endpoint(), "[::1]:2006");
-    assert_eq!(config.net, crate::vector::config::CarrierMode::Tcp);
+    assert_eq!(config.net, crate::transport::CarrierMode::Tcp);
     assert_eq!(config.sni.as_deref(), Some("relay.example"));
     assert!(config.pin.is_none());
     assert_eq!(
@@ -126,7 +126,7 @@ fn fingerprint_defaults_to_tcp_with_core_aes() {
         ))
         .unwrap();
         let config = PortalClientConfig::from_fingerprint_url(&url).unwrap();
-        assert_eq!(config.net, crate::vector::config::CarrierMode::Tcp);
+        assert_eq!(config.net, crate::transport::CarrierMode::Tcp);
         assert_eq!(
             crate::transport::MorphKeys::effective_query(config.morph_keys.as_ref()),
             expected
@@ -195,7 +195,7 @@ async fn fingerprint_reads_the_leaf_certificate_with_and_without_morph_without_f
                 ),
             }
         });
-        let actual = crate::vector::fetch_certificate_fingerprint(&config)
+        let actual = crate::transport::fetch_certificate_fingerprint(&config)
             .await
             .unwrap();
         assert_eq!(actual, expected);

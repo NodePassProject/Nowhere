@@ -14,7 +14,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::protocol::{SetupResult, Target};
-use crate::vector::{PortalClient, PortalClientConfig};
+use crate::vector::PortalClient;
 
 use super::*;
 
@@ -138,7 +138,7 @@ impl Harness {
 
     fn client(&self, net: &str, morph: bool) -> Arc<PortalClient> {
         let (config, creds) =
-            PortalClientConfig::from_probe_url(&self.url("vector", net, morph)).unwrap();
+            crate::vector::config::parse_probe_url(&self.url("vector", net, morph)).unwrap();
         PortalClient::new(
             config,
             &creds,
@@ -198,12 +198,11 @@ pub(super) async fn quic_forwarder() -> (
         "vector://{KEY}@127.0.0.1/udp:{port}?morph=0&pin={pin}"
     ))
     .unwrap();
-    let (config, _) = PortalClientConfig::from_probe_url(&url).unwrap();
-    let tls = crate::vector::tls::ClientTls::new(&config).unwrap();
-    let (client, connection) =
-        tokio::join!(crate::vector::client::connect_quic(&config, &tls), async {
-            server.accept().await.unwrap().await.unwrap()
-        });
+    let (config, _) = crate::vector::config::parse_probe_url(&url).unwrap();
+    let tls = crate::transport::ClientTls::new(&config).unwrap();
+    let (client, connection) = tokio::join!(crate::transport::connect_quic(&config, &tls), async {
+        server.accept().await.unwrap().await.unwrap()
+    });
     let (endpoint, peer) = client.unwrap();
     connection.set_max_concurrent_bi_streams(1024u32.into());
     let owned =

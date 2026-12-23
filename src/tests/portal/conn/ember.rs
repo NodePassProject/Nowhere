@@ -26,7 +26,7 @@ async fn ember_tls_standby_and_claim_hold_only_their_expected_permits() {
             let h = Harness::new("direct", morph).await;
             let (target, echo) = tcp_echo().await;
             let (mut config, credentials) =
-                PortalClientConfig::from_probe_url(&h.url("vector", "tcp", morph)).unwrap();
+                crate::vector::config::parse_probe_url(&h.url("vector", "tcp", morph)).unwrap();
             config.handshake_timeout = Duration::from_secs(2);
             let client = PortalClient::for_service(
                 config,

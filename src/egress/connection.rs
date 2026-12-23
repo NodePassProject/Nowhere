@@ -9,8 +9,7 @@ use anyhow::{Result, bail};
 use tokio::task::JoinSet;
 
 use crate::portal::forward::Incoming;
-use crate::transport::QuicConnection;
-use crate::vector::client::connect_quic;
+use crate::transport::{QuicConnection, connect_quic};
 
 use super::Egress;
 

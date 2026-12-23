@@ -11,10 +11,10 @@ use std::sync::atomic::Ordering;
 use tokio::time::timeout;
 
 use crate::common::Logger;
+use crate::protocol::AUTH_EXPORTER_LABEL as EXPORTER_LABEL;
 use crate::protocol::{
     ConnectionRole, FlowKind, read_auth_frame, read_request, write_setup_result,
 };
-use crate::vector::tls::EXPORTER_LABEL;
 
 use super::*;
 
@@ -26,7 +26,7 @@ fn quic_fixture_with_transport(
     configure: impl FnOnce(&mut quinn::TransportConfig),
 ) -> (quinn::Endpoint, Arc<PortalClient>) {
     let (endpoint, url) = quic_server(configure);
-    let (config, credentials) = PortalClientConfig::from_probe_url(&url).unwrap();
+    let (config, credentials) = crate::vector::config::parse_probe_url(&url).unwrap();
     let client = PortalClient::new(
         config,
         &credentials,
@@ -222,7 +222,7 @@ async fn cancelling_a_reused_udp_setup_releases_its_route_and_preserves_the_conn
 #[tokio::test]
 async fn shutdown_cancels_an_in_progress_quic_handshake_and_releases_the_cache_lock() {
     let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let (config, credentials) = PortalClientConfig::from_probe_url(
+    let (config, credentials) = crate::vector::config::parse_probe_url(
         &url::Url::parse(&format!(
             "vector://0123456789abcdef0123456789abcdef@127.0.0.1/udp:{}?morph=0&pin={}",
             silent.local_addr().unwrap().port(),

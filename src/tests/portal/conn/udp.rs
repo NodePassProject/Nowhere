@@ -157,8 +157,9 @@ async fn udp_reset_and_stop_sending_reclaim_only_the_owned_flow() {
 async fn quic_udp_without_datagram_capability_rejects_flow() {
     let h = Harness::new("direct", false).await;
 
-    let (config, _) = PortalClientConfig::from_probe_url(&h.url("vector", "udp", false)).unwrap();
-    let tls = crate::vector::tls::ClientTls::new(&config).unwrap();
+    let (config, _) =
+        crate::vector::config::parse_probe_url(&h.url("vector", "udp", false)).unwrap();
+    let tls = crate::transport::ClientTls::new(&config).unwrap();
     let mut client = tls.quic_client_config().unwrap();
     let mut transport = quinn::TransportConfig::default();
     transport.datagram_receive_buffer_size(None);

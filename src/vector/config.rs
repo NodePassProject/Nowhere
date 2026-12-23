@@ -3,199 +3,51 @@
 
 //! Validated `vector://` URL parsing with first-value query semantics.
 
-use std::collections::HashMap;
-use std::time::Duration;
-
 use anyhow::{Context, Result, bail};
 use url::Url;
 
 use crate::common::{
-    CarrierEndpoint, DialPolicy, ServiceEndpoint, SocksCredentials, decode_query_component,
-    format_host_port, parse_host_port, parse_rate, parse_socks_value, query_first,
-    query_first_with_unlisted,
+    SocksCredentials, decode_query_component, format_host_port, parse_host_port, parse_rate,
+    parse_socks_value, query_first_with_unlisted,
 };
 use crate::protocol::Credentials;
-use crate::transport::{MorphKeys, parse_morph};
+use crate::transport::{MorphKeys, PortalClientConfig};
 
 const VECTOR_CLIENT_QUERY_KEYS: &[&str] =
     &["sni", "pin", "rate", "etar", "morph", "grade", "cipher"];
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum CarrierMode {
-    Tcp,
-    Udp,
+fn parse_vector_url(
+    url: &Url,
+) -> Result<(
+    PortalClientConfig,
+    Credentials,
+    [i32; 2],
+    Option<SocksListenConfig>,
+)> {
+    if url.scheme() != "vector" {
+        bail!("probe requires vector://");
+    }
+    let mut socks = None;
+    let query = query_first_with_unlisted(url, VECTOR_CLIENT_QUERY_KEYS, |key, raw| {
+        if key == "in" && socks.is_none() {
+            let ingress = SocksListenConfig::parse(raw);
+            if ingress.is_err() {
+                decode_query_component(raw, "query value")?;
+            }
+            socks = Some(ingress);
+        }
+        Ok(())
+    })?;
+    let rates = [parse_rate(&query, "rate")?, parse_rate(&query, "etar")?];
+    let socks = socks.transpose()?;
+    let credentials = Credentials::new(url)?;
+    let portal = PortalClientConfig::parse(url, &query)?;
+    Ok((portal, credentials, rates, socks))
 }
 
-impl CarrierMode {
-    pub(crate) const fn carrier(self) -> crate::protocol::Carrier {
-        match self {
-            Self::Tcp => crate::protocol::Carrier::TlsTcp,
-            Self::Udp => crate::protocol::Carrier::Quic,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct PortalClientConfig {
-    pub(crate) handshake_timeout: Duration,
-    pub(crate) remote: ServiceEndpoint,
-    pub(crate) net: CarrierMode,
-    pub(crate) morph_keys: Option<MorphKeys>,
-    pub(crate) sni: Option<String>,
-    pub(crate) pin: Option<String>,
-    pub(crate) dial_policy: DialPolicy,
-}
-
-impl PortalClientConfig {
-    pub(crate) fn parse(url: &Url, query: &HashMap<String, String>) -> Result<Self> {
-        let context = match url.scheme() {
-            "vector" => "vector endpoint",
-            "egress" => "egress endpoint",
-            "nowhere" => "share link endpoint",
-            _ => bail!("unsupported client URL scheme"),
-        };
-        if url.password().is_some() || url.fragment().is_some() {
-            bail!("invalid URL password or fragment");
-        }
-        let remote = ServiceEndpoint::parse(url, false, context)?;
-        let net = match url.scheme() {
-            "vector" => {
-                if !url.path().is_empty() && remote.has_tcp() && remote.has_udp() {
-                    bail!("{context}: path must declare exactly one carrier");
-                }
-                if remote.has_tcp() {
-                    CarrierMode::Tcp
-                } else {
-                    CarrierMode::Udp
-                }
-            }
-            "egress" => {
-                if url.path().is_empty() {
-                    CarrierMode::Udp
-                } else if remote.has_tcp() != remote.has_udp() {
-                    if remote.has_tcp() {
-                        CarrierMode::Tcp
-                    } else {
-                        CarrierMode::Udp
-                    }
-                } else {
-                    bail!("{context}: path must declare exactly one carrier");
-                }
-            }
-            "nowhere" => match query.get("net").map(String::as_str) {
-                None | Some("tcp" | "udp") => CarrierMode::Tcp,
-                Some(_) => bail!("share link net must be tcp or udp"),
-            },
-            _ => bail!("unsupported client URL scheme"),
-        };
-        let morph = parse_morph(query).map_err(|error| anyhow::anyhow!("{context}: {error}"))?;
-        if morph.is_some() {
-            match net {
-                CarrierMode::Tcp => crate::transport::validate_tcp_prelude_env()?,
-                CarrierMode::Udp => crate::transport::validate_udp_prelude_env()?,
-            }
-        }
-        let morph_keys = morph
-            .map(|(grade, cipher)| MorphKeys::from_url(url, cipher, grade))
-            .transpose()?;
-        let sni = query
-            .get("sni")
-            .filter(|value| !value.is_empty() && value.as_str() != "none")
-            .map(|value| {
-                if !value.is_ascii()
-                    || value.len() > 253
-                    || value.contains([':', '[', ']'])
-                    || value.parse::<std::net::IpAddr>().is_ok()
-                {
-                    bail!("{context}: sni must be an ASCII DNS name");
-                }
-                Ok(value.to_owned())
-            })
-            .transpose()?;
-        let pin = query
-            .get("pin")
-            .filter(|value| !value.is_empty() && value.as_str() != "none")
-            .cloned();
-        if pin.as_ref().is_some_and(|pin| {
-            pin.len() != 64
-                || !pin
-                    .bytes()
-                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-        }) {
-            bail!("pin must be 64 lowercase hex characters");
-        }
-        Ok(Self {
-            handshake_timeout: crate::common::read_handshake_timeout(
-                &mut crate::common::env_value,
-                url,
-            )?,
-            remote,
-            net,
-            morph_keys,
-            sni,
-            pin,
-            dial_policy: DialPolicy::default(),
-        })
-    }
-
-    fn parse_vector_url(
-        url: &Url,
-    ) -> Result<(Self, Credentials, [i32; 2], Option<SocksListenConfig>)> {
-        if url.scheme() != "vector" {
-            bail!("probe requires vector://");
-        }
-        let mut socks = None;
-        let query = query_first_with_unlisted(url, VECTOR_CLIENT_QUERY_KEYS, |key, raw| {
-            if key == "in" && socks.is_none() {
-                let ingress = SocksListenConfig::parse(raw);
-                if ingress.is_err() {
-                    decode_query_component(raw, "query value")?;
-                }
-                socks = Some(ingress);
-            }
-            Ok(())
-        })?;
-        let rates = [parse_rate(&query, "rate")?, parse_rate(&query, "etar")?];
-        let socks = socks.transpose()?;
-        let credentials = Credentials::new(url)?;
-        let portal = Self::parse(url, &query)?;
-        Ok((portal, credentials, rates, socks))
-    }
-
-    pub(crate) fn from_probe_url(url: &Url) -> Result<(Self, Credentials)> {
-        let (portal, credentials, _, _) = Self::parse_vector_url(url)?;
-        Ok((portal, credentials))
-    }
-
-    pub(crate) fn from_fingerprint_url(url: &Url) -> Result<Self> {
-        if url.scheme() != "nowhere" {
-            bail!("fingerprint requires a nowhere:// share link");
-        }
-        Credentials::validated_shared_key(url, "Fingerprint configuration")?;
-        if !url.path().is_empty() {
-            bail!("share links require HOST:PORT without carrier paths");
-        }
-        let mut clean = url.clone();
-        clean.set_fragment(None);
-        let query = query_first(&clean, &["net", "morph", "grade", "cipher", "sni"])?;
-        Self::parse(&clean, &query)
-    }
-
-    pub(crate) fn endpoint(&self) -> String {
-        self.remote.canonical()
-    }
-
-    pub(crate) fn host(&self) -> &str {
-        &self.remote.host
-    }
-
-    pub(crate) fn tcp_endpoint(&self) -> Option<CarrierEndpoint> {
-        self.remote.tcp
-    }
-
-    pub(crate) fn udp_endpoint(&self) -> Option<CarrierEndpoint> {
-        self.remote.udp
-    }
+pub(crate) fn parse_probe_url(url: &Url) -> Result<(PortalClientConfig, Credentials)> {
+    let (portal, credentials, _, _) = parse_vector_url(url)?;
+    Ok((portal, credentials))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -238,8 +90,7 @@ impl std::ops::Deref for VectorConfig {
 
 impl VectorConfig {
     pub(super) fn from_url(url: &Url) -> Result<(Self, Credentials)> {
-        let (portal, credentials, [rate_mbps, etar_mbps], socks) =
-            PortalClientConfig::parse_vector_url(url)?;
+        let (portal, credentials, [rate_mbps, etar_mbps], socks) = parse_vector_url(url)?;
         let socks = socks.context("Vector configuration: in parameter is required")?;
         Ok((
             Self {

@@ -10,18 +10,13 @@ use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
 use crate::common::certificate_sha256;
-use crate::vector::config::VectorConfig;
 
 use super::*;
 
-fn vector_config(raw: &str) -> VectorConfig {
-    VectorConfig::from_url(&url::Url::parse(raw).unwrap())
+fn config(raw: &str) -> PortalClientConfig {
+    crate::vector::config::parse_probe_url(&url::Url::parse(raw).unwrap())
         .unwrap()
         .0
-}
-
-fn config(raw: &str) -> PortalClientConfig {
-    vector_config(raw).portal_client_config()
 }
 
 #[tokio::test]
@@ -74,8 +69,7 @@ fn missing_sni_uses_the_endpoint_as_the_verified_server_name() {
     ))
     .unwrap();
     assert_eq!(
-        vector_config("vector://0123456789abcdef0123456789abcdef@127.0.0.1:2000?in=127.0.0.1:1080")
-            .sni,
+        config("vector://0123456789abcdef0123456789abcdef@127.0.0.1:2000?in=127.0.0.1:1080").sni,
         None
     );
     assert_eq!(tls.quic_server_name(), "127.0.0.1");
@@ -150,14 +144,15 @@ async fn test_pinned_handshake(pin: TestPin, sni: Option<&str>) -> Result<()> {
     }
     raw.push_str("in=127.0.0.1:1080");
 
-    let result = ClientTls::new(&PortalClientConfig::from_probe_url(&url::Url::parse(&raw)?)?.0)?
-        .connect_tcp(
-            &endpoint.to_string(),
-            &"auto".into(),
-            crate::common::AddressFamily::Any,
-        )
-        .await
-        .map(|_| ());
+    let result =
+        ClientTls::new(&crate::vector::config::parse_probe_url(&url::Url::parse(&raw)?)?.0)?
+            .connect_tcp(
+                &endpoint.to_string(),
+                &"auto".into(),
+                crate::common::AddressFamily::Any,
+            )
+            .await
+            .map(|_| ());
     let _ = tokio::time::timeout(Duration::from_secs(1), server_task).await;
     result
 }
@@ -236,7 +231,7 @@ async fn negotiate_quic(server_alpns: Vec<Vec<u8>>, pin: TestPin) -> Result<()> 
         TestPin::Invalid => "&pin=wrong".to_owned(),
     };
     let raw = format!("vector://0123456789abcdef0123456789abcdef@{address}?in=127.0.0.1:1080{pin}");
-    let tls = ClientTls::new(&PortalClientConfig::from_probe_url(&url::Url::parse(&raw)?)?.0)?;
+    let tls = ClientTls::new(&crate::vector::config::parse_probe_url(&url::Url::parse(&raw)?)?.0)?;
     let mut client = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap())?;
     client.set_default_client_config(tls.quic_client_config()?);
     let connection = client.connect(address, &tls.quic_server_name())?.await?;
@@ -404,7 +399,7 @@ async fn cloned_tls_clients_keep_the_instance_handshake_budget() {
 async fn quic_connect_uses_the_instance_handshake_budget() {
     let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     for morph in [0, 1] {
-        let (mut config, _) = PortalClientConfig::from_probe_url(
+        let (mut config, _) = crate::vector::config::parse_probe_url(
             &url::Url::parse(&format!(
                 "vector://0123456789abcdef0123456789abcdef@127.0.0.1/udp:{}?morph={morph}&pin={}",
                 socket.local_addr().unwrap().port(),
@@ -417,7 +412,7 @@ async fn quic_connect_uses_the_instance_handshake_budget() {
         let tls = ClientTls::new(&config).unwrap();
         let error = tokio::time::timeout(
             Duration::from_secs(1),
-            crate::vector::client::connect_quic(&config, &tls),
+            crate::transport::connect_quic(&config, &tls),
         )
         .await
         .expect("QUIC ignored its saved stage budget")

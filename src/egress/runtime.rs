@@ -32,7 +32,7 @@ impl Egress {
             }
         };
         let mut maintenance: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> =
-            if self.config.net == crate::vector::config::CarrierMode::Tcp {
+            if self.config.net == crate::transport::CarrierMode::Tcp {
                 Box::pin(self.maintain_tls())
             } else {
                 Box::pin(self.maintain_connection())

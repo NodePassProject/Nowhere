@@ -71,7 +71,7 @@ fn deterministic_mutation_corpus_bounds_target_datagram_reassembly_and_urls() {
             next() as u8
         );
         if let Ok(url) = Url::parse(&url) {
-            let _ = crate::vector::PortalClientConfig::from_probe_url(&url);
+            let _ = crate::vector::config::parse_probe_url(&url);
         }
     }
     assembly.expire(now + Duration::from_secs(11));

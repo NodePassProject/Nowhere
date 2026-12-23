@@ -15,8 +15,9 @@ async fn every_supported_morph_quic_version_authenticates_and_forwards_tcp_and_u
     let h = Harness::new("direct", true).await;
     let (tcp, tcp_task) = tcp_echo().await;
     let (udp, udp_task) = udp_echo().await;
-    let (config, _) = PortalClientConfig::from_probe_url(&h.url("vector", "udp", true)).unwrap();
-    let tls = crate::vector::tls::ClientTls::new(&config).unwrap();
+    let (config, _) =
+        crate::vector::config::parse_probe_url(&h.url("vector", "udp", true)).unwrap();
+    let tls = crate::transport::ClientTls::new(&config).unwrap();
     for &version in quinn_proto::DEFAULT_SUPPORTED_VERSIONS {
         let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         socket.set_nonblocking(true).unwrap();

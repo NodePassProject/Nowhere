@@ -25,9 +25,7 @@ pub use config::{
     flow_setup_timeout, query_first, rate_limit_bytes_per_second, service_cooldown,
     shutdown_timeout, tcp_read_timeout, udp_idle_timeout,
 };
-pub(crate) use datagram::{
-    BudgetedDatagram, UdpDatagramSend, reserve_udp_budget, send_quic_udp_packet,
-};
+pub(crate) use datagram::{BudgetedDatagram, reserve_udp_budget};
 pub(crate) use dial::DialPolicy;
 pub use endpoint::validate_endpoint_url_input;
 pub(crate) use endpoint::{AddressFamily, CarrierEndpoint, ServiceEndpoint};

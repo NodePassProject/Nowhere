@@ -113,7 +113,7 @@ async fn configured_udp_budget_child() {
         None
     };
     let (config, credentials) =
-        PortalClientConfig::from_probe_url(&h.url("vector", "udp", false)).unwrap();
+        crate::vector::config::parse_probe_url(&h.url("vector", "udp", false)).unwrap();
     let client = PortalClient::new(
         config,
         &credentials,
