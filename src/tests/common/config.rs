@@ -197,7 +197,9 @@ fn assert_invalid_startup(role: &str, name: &str, raw: &std::ffi::OsStr) {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout)
+                .contains("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;"),
         "{role} {name}: {}",
         String::from_utf8_lossy(&output.stdout)
     );
@@ -312,7 +314,8 @@ fn explicit_handshake_timeout_overrides_each_service_instance() {
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
-            output.status.success() && stdout.contains("running 1 test"),
+            output.status.success()
+                && stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;"),
             "{test}: {stdout} {}",
             String::from_utf8_lossy(&output.stderr)
         );

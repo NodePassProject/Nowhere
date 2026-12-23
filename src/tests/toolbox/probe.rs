@@ -97,7 +97,9 @@ fn probe_deadline_uses_the_real_flow_setup_budget() {
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout)
+                .contains("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;"),
         "{}",
         String::from_utf8_lossy(&output.stdout)
     );

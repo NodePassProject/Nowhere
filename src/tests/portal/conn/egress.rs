@@ -93,7 +93,9 @@ fn egress_exhaustion_drains_until_peer_shutdown_or_deadline() {
             .output()
             .unwrap();
         assert!(
-            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout)
+                    .contains("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;"),
             "{case}: {}\n{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)

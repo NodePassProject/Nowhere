@@ -333,7 +333,8 @@ fn morph_prelude_validation_follows_the_role_and_carrier() {
         let output = child.output().unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
-            output.status.success() && stdout.contains("running 1 test"),
+            output.status.success()
+                && stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;"),
             "tcp={tcp:?} udp={udp:?}: {stdout} {}",
             String::from_utf8_lossy(&output.stderr)
         );
