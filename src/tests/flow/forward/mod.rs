@@ -7,7 +7,6 @@ use std::future::{Future, poll_fn};
 use std::task::Poll;
 
 use crate::common::DialPolicy;
-use crate::flow::TcpTunnelGuard;
 use crate::protocol::Target;
 
 use super::*;
@@ -28,7 +27,6 @@ async fn failed_rejection_write_preserves_the_original_tcp_and_udp_error() {
         let incoming = Incoming::Tls {
             reader: Box::pin(reader),
             writer: Box::pin(writer),
-            guard: TcpTunnelGuard { _flow: None },
         };
         let forward = portal.test_forward();
         let error = if udp {

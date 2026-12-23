@@ -18,7 +18,6 @@ async fn stream_tunnel_reuses_receive_buffer_and_accounts_only_completed_packets
     let mut tunnel = UdpTunnel::stream(
         Box::pin(reader),
         Box::pin(writer),
-        TcpTunnelGuard { _flow: None },
         stats.clone(),
         true,
         std::time::Duration::from_secs(1),
@@ -42,6 +41,7 @@ async fn stream_tunnel_reuses_receive_buffer_and_accounts_only_completed_packets
     assert!(tunnel.recv_into(&mut buffer).await.unwrap().is_none());
     assert!(tunnel.send(b"closed").await.is_err());
     tunnel.close().await;
+    assert_eq!(stats.udp_active.load(Ordering::Relaxed), 1);
     drop(tunnel);
     assert_eq!(stats.udp_active.load(Ordering::Relaxed), 0);
 }
@@ -54,7 +54,6 @@ async fn dropping_a_stream_tunnel_cancels_it_and_releases_the_active_count() {
     let tunnel = UdpTunnel::stream(
         Box::pin(reader),
         Box::pin(writer),
-        TcpTunnelGuard { _flow: None },
         stats.clone(),
         true,
         std::time::Duration::from_secs(1),
@@ -97,7 +96,6 @@ async fn stream_close_uses_its_saved_handshake_timeout() {
     let mut tunnel = UdpTunnel::stream(
         Box::pin(tokio::io::empty()),
         Box::pin(PendingShutdown),
-        TcpTunnelGuard { _flow: None },
         Arc::new(Stats::default()),
         false,
         Duration::from_millis(50),

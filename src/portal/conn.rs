@@ -15,9 +15,9 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::flow::forward::Incoming;
-use crate::flow::{TcpTunnelGuard, registered::TlsConnection};
+use crate::flow::registered::TlsConnection;
 use crate::protocol::{AUTH_EXPORTER_LABEL, AuthTransport, ConnectionRole, read_auth_frame};
-use crate::transport::{MorphTcpStream, QuicConnection};
+use crate::transport::{MorphTcpStream, QuicConnection, QuicOwner};
 
 use super::{PortalInner, admission::UnauthenticatedGuard, prehello};
 
@@ -175,7 +175,6 @@ pub(super) async fn tcp(
             Incoming::Tls {
                 reader: Box::pin(read),
                 writer: Box::pin(write),
-                guard: TcpTunnelGuard { _flow: None },
             },
             CancellationToken::new(),
         )
@@ -196,14 +195,6 @@ async fn wait_tls_claim<T>(
         _ = stream.read(&mut byte) => None,
         transfer = claimed => transfer.ok(),
         _ = tokio::time::sleep_until(expires_at) => None,
-    }
-}
-
-struct QuicOwner(Arc<QuicConnection>);
-
-impl Drop for QuicOwner {
-    fn drop(&mut self) {
-        self.0.close();
     }
 }
 
@@ -274,7 +265,7 @@ async fn quic_authenticated(
         role == ConnectionRole::Egress,
         portal.runtime.udp_queue_bytes,
     );
-    let _connection_owner = QuicOwner(q.clone());
+    let _connection_owner = QuicOwner::new(q.clone());
     let mut tasks = JoinSet::new();
     let mut registration = if role == ConnectionRole::Egress {
         let Some(registry) = &portal.egress_registry else {

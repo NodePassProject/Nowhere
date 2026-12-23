@@ -49,7 +49,6 @@ async fn egress_quic_close_reclaims_tcp_flow_blocked_on_ingress_write() {
             crate::flow::forward::Incoming::Tls {
                 reader: Box::pin(reader),
                 writer: Box::pin(writer),
-                guard: crate::flow::TcpTunnelGuard { _flow: None },
             },
             CancellationToken::new(),
         ));

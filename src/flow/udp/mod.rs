@@ -19,15 +19,14 @@ use crate::telemetry::Stats;
 use crate::transport::{QuicConnection, UdpRoute};
 
 use self::framing::UotReadState;
-use super::{BoxReader, BoxWriter, FlowGuard, TcpTunnelGuard};
+use super::{ActiveFlow, BoxReader, BoxWriter};
 
 pub(crate) use self::io::ReceivedUdpPacket;
 
 pub(crate) struct UdpTunnel {
     sender: UdpTunnelSender,
     receiver: UdpTunnelReceiver,
-    _guard: TcpTunnelGuard,
-    _flow: Option<FlowGuard>,
+    _flow: Option<ActiveFlow>,
     _route: Option<UdpRoute>,
     cancel: CancellationToken,
 }
@@ -70,15 +69,13 @@ impl UdpTunnel {
     pub(crate) fn stream(
         reader: BoxReader,
         writer: BoxWriter,
-        guard: TcpTunnelGuard,
         stats: Arc<Stats>,
         account: bool,
         handshake_timeout: Duration,
     ) -> Self {
         let cancel = CancellationToken::new();
         let flow = if account {
-            stats.add_flow(true);
-            Some(FlowGuard::new(stats.clone(), true))
+            Some(ActiveFlow::new(stats.clone(), true))
         } else {
             None
         };
@@ -101,7 +98,6 @@ impl UdpTunnel {
                 account,
                 cancel: cancel.clone(),
             },
-            _guard: guard,
             _flow: flow,
             _route: None,
             cancel,
@@ -128,8 +124,7 @@ impl UdpTunnel {
         let quic = route.connection.clone();
         let id = route.id;
         let flow = if account {
-            stats.add_flow(true);
-            Some(FlowGuard::new(stats.clone(), true))
+            Some(ActiveFlow::new(stats.clone(), true))
         } else {
             None
         };
@@ -150,7 +145,6 @@ impl UdpTunnel {
                 account,
                 cancel: cancel.clone(),
             },
-            _guard: TcpTunnelGuard { _flow: None },
             _flow: flow,
             _route: Some(route),
             cancel,

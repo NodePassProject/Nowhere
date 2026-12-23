@@ -3,6 +3,8 @@
 
 //! Egress registration ordering, target dialing barriers, and online lifecycle tests.
 
+use std::sync::Arc;
+
 use url::Url;
 
 use crate::common::Logger;

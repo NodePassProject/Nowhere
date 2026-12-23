@@ -17,39 +17,37 @@ use tokio::sync::Mutex;
 use tokio::time::{Instant, error::Elapsed, timeout_at};
 use tokio_util::sync::CancellationToken;
 
+use crate::flow::{
+    ActiveFlow, BoxReader, BoxWriter, OpenFlowError, TcpTunnel, UdpTunnel, read_ready, write_start,
+};
 use crate::protocol::{
     AuthTransport, Credentials, FlowRequest, SetupResult, Target, encode_auth_frame,
 };
 use crate::telemetry::Stats;
-use crate::transport::QuicConnection;
+use crate::transport::{CarrierMode, ClientTls, PortalClientConfig, QuicConnection};
 
 use self::ember::Ember;
-use crate::flow::{
-    BoxReader, BoxWriter, FlowGuard, OpenFlowError, TcpTunnel, TcpTunnelGuard, UdpTunnel,
-    read_ready, write_start,
-};
-use crate::transport::{CarrierMode, ClientTls, PortalClientConfig};
 
-type TlsFlow = (BoxReader, BoxWriter, TcpTunnelGuard);
+type TlsFlow = (BoxReader, BoxWriter);
 
 pub(crate) struct PortalClient {
     pub(crate) config: PortalClientConfig,
     pub(crate) stats: Arc<Stats>,
-    pub(super) account_stats: bool,
+    account_stats: bool,
     credentials: Credentials,
     tls: ClientTls,
     flow_setup_timeout: Duration,
     udp_queue_bytes: usize,
     quic: Mutex<Option<(quinn::Endpoint, Arc<QuicConnection>)>>,
     ember: Option<Ember>,
-    pub(super) shutdown: CancellationToken,
+    shutdown: CancellationToken,
 }
 
-pub(crate) struct QuicFlow {
-    pub(crate) send: quinn::SendStream,
-    pub(crate) recv: quinn::RecvStream,
-    pub(crate) connection: quinn::Connection,
-    pub(crate) udp: Option<(
+struct QuicFlow {
+    send: quinn::SendStream,
+    recv: quinn::RecvStream,
+    connection: quinn::Connection,
+    udp: Option<(
         crate::transport::UdpRoute,
         tokio::sync::mpsc::Receiver<crate::common::BudgetedDatagram>,
     )>,
@@ -98,32 +96,30 @@ impl PortalClient {
         self: &Arc<Self>,
         target: &Target,
     ) -> std::result::Result<TcpTunnel, OpenFlowError> {
-        let (reader, writer, mut guard, connection) = if self.config.net == CarrierMode::Tcp {
-            let (reader, writer, guard) = self.open_tls_flow(FlowRequest::Tcp(target)).await?;
-            (reader, writer, guard, None)
+        let (reader, writer, connection) = if self.config.net == CarrierMode::Tcp {
+            let (reader, writer) = self.open_tls_flow(FlowRequest::Tcp(target)).await?;
+            (reader, writer, None)
         } else {
             let flow = self.open_quic_flow(FlowRequest::Tcp(target)).await?;
             (
                 Box::pin(flow.recv) as BoxReader,
                 Box::pin(flow.send) as BoxWriter,
-                TcpTunnelGuard { _flow: None },
                 Some(flow.connection),
             )
         };
-        if self.account_stats {
-            self.stats.add_flow(false);
-            guard._flow = Some(FlowGuard::new(self.stats.clone(), false));
-        }
+        let active = self
+            .account_stats
+            .then(|| ActiveFlow::new(self.stats.clone(), false));
         Ok(TcpTunnel::new(
             reader,
             writer,
             self.config.net.carrier(),
-            guard,
+            active,
             connection,
         ))
     }
 
-    pub(super) async fn open_tls_flow(
+    async fn open_tls_flow(
         &self,
         request: FlowRequest<'_>,
     ) -> std::result::Result<TlsFlow, OpenFlowError> {
@@ -167,7 +163,7 @@ impl PortalClient {
 
     async fn start_tls_flow(
         &self,
-        (mut reader, mut writer, guard): TlsFlow,
+        (mut reader, mut writer): TlsFlow,
         request: FlowRequest<'_>,
         demand: Option<&Ember>,
     ) -> std::result::Result<TlsFlow, OpenFlowError> {
@@ -178,7 +174,7 @@ impl PortalClient {
             ember.refill(self);
         }
         read_ready(&mut reader).await?;
-        Ok((reader, writer, guard))
+        Ok((reader, writer))
     }
 
     async fn open_tls_stream(&self) -> Result<TlsFlow> {
@@ -240,22 +236,17 @@ async fn connect_tls(
     writer
         .write_all(&encode_auth_frame(key, AuthTransport::TlsTcp, &exporter))
         .await?;
-    Ok((
-        Box::pin(reader),
-        Box::pin(writer),
-        TcpTunnelGuard { _flow: None },
-    ))
+    Ok((Box::pin(reader), Box::pin(writer)))
 }
 
 pub(crate) async fn open_udp(
     client: Arc<PortalClient>,
 ) -> std::result::Result<UdpTunnel, OpenFlowError> {
     if client.config.net == crate::transport::CarrierMode::Tcp {
-        let (reader, writer, guard) = client.open_tls_flow(FlowRequest::Udp).await?;
+        let (reader, writer) = client.open_tls_flow(FlowRequest::Udp).await?;
         Ok(UdpTunnel::stream(
             reader,
             writer,
-            guard,
             client.stats.clone(),
             client.account_stats,
             client.config.handshake_timeout,

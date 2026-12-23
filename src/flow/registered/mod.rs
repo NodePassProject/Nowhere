@@ -14,7 +14,7 @@ use anyhow::{Context, Result};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::OwnedSemaphorePermit;
 
-use crate::flow::{BoxReader, BoxWriter, TcpTunnel, TcpTunnelGuard, UdpTunnel};
+use crate::flow::{BoxReader, BoxWriter, TcpTunnel, UdpTunnel};
 use crate::protocol::{Carrier, FlowRequest, SetupResult, Target};
 use crate::telemetry::Stats;
 use crate::transport::{MorphTcpStream, QuicConnection};
@@ -93,7 +93,7 @@ pub(super) async fn open_tcp(registry: &EgressRegistry, target: &Target) -> Resu
                 Box::pin(recv),
                 Box::pin(send),
                 Carrier::Quic,
-                TcpTunnelGuard { _flow: None },
+                None,
                 Some(q.connection.clone()),
             ))
         }
@@ -104,13 +104,7 @@ pub(super) async fn open_tcp(registry: &EgressRegistry, target: &Target) -> Resu
                 .into_parts();
             crate::flow::write_start(&mut writer, FlowRequest::Tcp(target)).await?;
             crate::flow::read_ready(&mut reader).await?;
-            Ok(TcpTunnel::new(
-                reader,
-                writer,
-                Carrier::TlsTcp,
-                TcpTunnelGuard { _flow: None },
-                None,
-            ))
+            Ok(TcpTunnel::new(reader, writer, Carrier::TlsTcp, None, None))
         }
     }
 }
@@ -141,7 +135,6 @@ pub(super) async fn open_udp(
             Ok(UdpTunnel::stream(
                 reader,
                 writer,
-                TcpTunnelGuard { _flow: None },
                 stats,
                 false,
                 handshake_timeout,

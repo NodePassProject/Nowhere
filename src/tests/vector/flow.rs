@@ -13,7 +13,7 @@ use tokio::net::TcpListener;
 use url::Url;
 
 use crate::common::Logger;
-use crate::flow::TcpTunnelGuard;
+use crate::flow::ActiveFlow;
 use crate::protocol::Carrier;
 use crate::vector::VectorRuntime;
 
@@ -87,7 +87,7 @@ async fn half_close_returns_its_buffer_before_shutdown_and_cancel_returns_the_ot
             entered: entered.clone(),
         }),
         Carrier::TlsTcp,
-        TcpTunnelGuard { _flow: None },
+        Some(ActiveFlow::new(vector.inner.stats.clone(), false)),
         None,
     );
     let task = tokio::spawn(relay_tcp(vector.inner.clone(), server, tunnel));
@@ -103,9 +103,11 @@ async fn half_close_returns_its_buffer_before_shutdown_and_cancel_returns_the_ot
     .unwrap();
     assert!(!task.is_finished());
     assert_eq!(vector.inner.buffers.cached_tcp_buffers(), 1);
+    assert_eq!(vector.inner.stats.tcp_active.load(Ordering::Relaxed), 1);
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
     assert_eq!(vector.inner.buffers.cached_tcp_buffers(), 2);
+    assert_eq!(vector.inner.stats.tcp_active.load(Ordering::Relaxed), 0);
     assert_eq!(
         vector.inner.stats.tcp_upload_bytes.load(Ordering::Relaxed),
         7
@@ -160,7 +162,7 @@ async fn stream_relay_keeps_upload_open_after_download_half_close() {
         Box::pin(reader),
         Box::pin(writer),
         Carrier::TlsTcp,
-        TcpTunnelGuard { _flow: None },
+        Some(ActiveFlow::new(vector.inner.stats.clone(), false)),
         None,
     );
     let task = tokio::spawn(relay_tcp(vector.inner.clone(), server, tunnel));
@@ -175,6 +177,7 @@ async fn stream_relay_keeps_upload_open_after_download_half_close() {
         client.read_to_end(&mut reply).await.unwrap();
         assert_eq!(reply, b"reply");
         assert_eq!(vector.inner.buffers.cached_tcp_buffers(), 1);
+        assert_eq!(vector.inner.stats.tcp_active.load(Ordering::Relaxed), 1);
         assert!(!task.is_finished());
 
         client.write_all(b"later").await.unwrap();
@@ -187,6 +190,7 @@ async fn stream_relay_keeps_upload_open_after_download_half_close() {
     .await
     .unwrap();
     assert_eq!(vector.inner.buffers.cached_tcp_buffers(), 2);
+    assert_eq!(vector.inner.stats.tcp_active.load(Ordering::Relaxed), 0);
     assert_eq!(
         vector.inner.stats.tcp_upload_bytes.load(Ordering::Relaxed),
         11

@@ -37,24 +37,6 @@ pub(crate) struct Forwarder {
     pub(crate) shutdown: CancellationToken,
 }
 
-struct ActiveFlow {
-    stats: Arc<Stats>,
-    udp: bool,
-}
-
-impl ActiveFlow {
-    fn new(stats: Arc<Stats>, udp: bool) -> Self {
-        stats.add_flow(udp);
-        Self { stats, udp }
-    }
-}
-
-impl Drop for ActiveFlow {
-    fn drop(&mut self) {
-        self.stats.remove_flow(self.udp);
-    }
-}
-
 impl Forwarder {
     pub(crate) fn new(
         runtime: crate::flow::ForwardRuntimeConfig,

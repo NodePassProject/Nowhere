@@ -10,18 +10,14 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 use crate::protocol::Carrier;
 
-use super::{BoxReader, BoxWriter, FlowGuard};
+use super::{ActiveFlow, BoxReader, BoxWriter};
 
 pub(crate) struct TcpTunnel {
     reader: BoxReader,
     writer: BoxWriter,
-    _guard: TcpTunnelGuard,
+    _flow: Option<ActiveFlow>,
     carrier: Carrier,
     connection: Option<quinn::Connection>,
-}
-
-pub(crate) struct TcpTunnelGuard {
-    pub(crate) _flow: Option<FlowGuard>,
 }
 
 impl TcpTunnel {
@@ -29,13 +25,13 @@ impl TcpTunnel {
         reader: BoxReader,
         writer: BoxWriter,
         carrier: Carrier,
-        guard: TcpTunnelGuard,
+        flow: Option<ActiveFlow>,
         connection: Option<quinn::Connection>,
     ) -> Self {
         Self {
             reader,
             writer,
-            _guard: guard,
+            _flow: flow,
             carrier,
             connection,
         }
@@ -60,10 +56,10 @@ impl TcpTunnel {
     ) -> (
         BoxReader,
         BoxWriter,
-        TcpTunnelGuard,
+        Option<ActiveFlow>,
         Option<quinn::Connection>,
     ) {
-        (self.reader, self.writer, self._guard, self.connection)
+        (self.reader, self.writer, self._flow, self.connection)
     }
 
     pub(crate) async fn close(mut self) -> std::io::Result<()> {
@@ -110,3 +106,7 @@ impl AsyncWrite for TcpTunnel {
         self.writer.as_mut().poll_shutdown(cx)
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/flow/tcp.rs"]
+mod tests;

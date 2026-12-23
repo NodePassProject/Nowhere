@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
-use crate::flow::{BoxReader, BoxWriter, TcpTunnelGuard, UdpTunnel};
+use crate::flow::{BoxReader, BoxWriter, UdpTunnel};
 use crate::protocol::{FlowKind, SetupResult, Target};
 use crate::telemetry::Stats;
 use crate::transport::QuicConnection;
@@ -18,7 +18,6 @@ pub(crate) enum Incoming {
     Tls {
         reader: BoxReader,
         writer: BoxWriter,
-        guard: TcpTunnelGuard,
     },
     Quic {
         recv: quinn::RecvStream,
@@ -99,18 +98,10 @@ impl Incoming {
         Ok(())
     }
 
-    pub(super) fn into_tcp(self) -> (BoxReader, BoxWriter, TcpTunnelGuard) {
+    pub(super) fn into_tcp(self) -> (BoxReader, BoxWriter) {
         match self {
-            Self::Tls {
-                reader,
-                writer,
-                guard,
-            } => (reader, writer, guard),
-            Self::Quic { recv, send, .. } => (
-                Box::pin(recv),
-                Box::pin(send),
-                TcpTunnelGuard { _flow: None },
-            ),
+            Self::Tls { reader, writer } => (reader, writer),
+            Self::Quic { recv, send, .. } => (Box::pin(recv), Box::pin(send)),
         }
     }
 
@@ -124,11 +115,9 @@ impl Incoming {
         )>,
     ) -> Result<UdpTunnel> {
         let tunnel = match self {
-            Self::Tls {
-                reader,
-                writer,
-                guard,
-            } => UdpTunnel::stream(reader, writer, guard, stats, false, handshake_timeout),
+            Self::Tls { reader, writer } => {
+                UdpTunnel::stream(reader, writer, stats, false, handshake_timeout)
+            }
             Self::Quic {
                 recv,
                 send,

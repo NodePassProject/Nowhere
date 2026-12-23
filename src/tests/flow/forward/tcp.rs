@@ -1,14 +1,13 @@
 // Copyright (C) 2026 NodePassProject <https://github.com/NodePassProject>
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Portal network TCP half-close and cancellation regression tests.
+//! Forwarder network TCP half-close and cancellation regression tests.
 
 use std::time::Duration;
 
 use tokio::net::TcpListener;
 
 use crate::common::Logger;
-use crate::flow::TcpTunnelGuard;
 
 use super::*;
 
@@ -28,7 +27,6 @@ async fn borrowed_target_halves_release_buffers_on_half_close_and_cancel() {
         let incoming = Incoming::Tls {
             reader: Box::pin(reader),
             writer: Box::pin(writer),
-            guard: TcpTunnelGuard { _flow: None },
         };
         let cancel = CancellationToken::new();
         let child = cancel.clone();
@@ -45,6 +43,7 @@ async fn borrowed_target_halves_release_buffers_on_half_close_and_cancel() {
             client.read_to_end(&mut response).await.unwrap();
             assert_eq!(response, b"reply");
             assert_eq!(forward.buffers.cached_tcp_buffers(), 1);
+            assert_eq!(forward.stats.tcp_active.load(Ordering::Relaxed), 1);
             client.write_all(b"upload").await.unwrap();
             let mut received = [0; 6];
             peer.read_exact(&mut received).await.unwrap();

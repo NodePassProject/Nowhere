@@ -166,7 +166,7 @@ async fn delayed_blackhole_preserves_connections_published_after_claim() {
         fixture.ember().tasks.lock().unwrap().spawn(async move {
             published.await.unwrap();
             standby(
-                (Box::pin(reader), Box::pin(writer), TcpTunnelGuard { _flow: None }),
+                (Box::pin(reader), Box::pin(writer)),
                 pending,
                 expires_at,
                 &shutdown,
@@ -196,13 +196,13 @@ async fn delayed_blackhole_preserves_connections_published_after_claim() {
         assert_eq!(fixture.ember().state.lock().unwrap().connecting, 1);
         assert_eq!(old.read(&mut [0]).await.unwrap(), 0);
 
-        let ((_, mut writer, _), _) = fixture.ember().claim().await.unwrap();
+        let ((_, mut writer), _) = fixture.ember().claim().await.unwrap();
         writer.write_u8(b'h').await.unwrap();
         assert_eq!(during_handoff.read_u8().await.unwrap(), b'h');
-        let ((_, mut writer, _), _) = fixture.ember().claim().await.unwrap();
+        let ((_, mut writer), _) = fixture.ember().claim().await.unwrap();
         writer.write_u8(b'n').await.unwrap();
         assert_eq!(new.read_u8().await.unwrap(), b'n');
-        let ((_, mut writer, _), _) = fixture.ember().claim().await.unwrap();
+        let ((_, mut writer), _) = fixture.ember().claim().await.unwrap();
         writer.write_u8(b'p').await.unwrap();
         assert_eq!(pending_peer.read_u8().await.unwrap(), b'p');
         fixture.no_accept().await;

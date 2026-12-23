@@ -202,6 +202,20 @@ impl QuicConnection {
     }
 }
 
+pub(crate) struct QuicOwner(Arc<QuicConnection>);
+
+impl QuicOwner {
+    pub(crate) fn new(connection: Arc<QuicConnection>) -> Self {
+        Self(connection)
+    }
+}
+
+impl Drop for QuicOwner {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
 pub(crate) struct UdpRoute {
     pub(crate) connection: Arc<QuicConnection>,
     pub(crate) id: u32,

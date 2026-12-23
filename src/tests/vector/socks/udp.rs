@@ -9,7 +9,6 @@ use tokio::net::TcpListener;
 use url::Url;
 
 use crate::common::{Logger, encode_udp_packet_into};
-use crate::flow::TcpTunnelGuard;
 use crate::protocol::test_support::{addressed_datagram, read_udp_packet};
 use crate::protocol::{Target, write_udp_packet};
 use crate::vector::VectorRuntime as Vector;
@@ -178,7 +177,6 @@ async fn stream_relay_sends_socks_header_and_original_domain_body() {
     let mut tunnel = UdpTunnel::stream(
         Box::pin(reader),
         Box::pin(writer),
-        TcpTunnelGuard { _flow: None },
         stats.clone(),
         true,
         Duration::from_secs(1),

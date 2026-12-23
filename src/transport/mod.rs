@@ -22,4 +22,4 @@ pub(crate) use morph::{
 };
 pub(crate) use owned_io::{AsyncReadAny, AsyncWriteAny, read_with_flush};
 pub(crate) use quic::transport_flow_control;
-pub(crate) use quic_runtime::{QuicConnection, UdpRoute};
+pub(crate) use quic_runtime::{QuicConnection, QuicOwner, UdpRoute};

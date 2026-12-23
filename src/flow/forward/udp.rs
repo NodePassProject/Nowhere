@@ -9,11 +9,10 @@ use anyhow::{Context, Result};
 use tokio_util::sync::CancellationToken;
 
 use crate::common::{OutboundUdpSocket, UdpSendState};
-use crate::flow::UdpTunnel;
-use crate::flow::registered;
+use crate::flow::{ActiveFlow, UdpTunnel, registered};
 use crate::protocol::SetupResult;
 
-use super::{ActiveFlow, Forwarder, Incoming, Outlet};
+use super::{Forwarder, Incoming, Outlet};
 
 impl Forwarder {
     pub(super) async fn udp(

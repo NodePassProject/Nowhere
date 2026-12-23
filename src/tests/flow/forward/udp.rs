@@ -76,7 +76,6 @@ fn stream_tunnel(stream: DuplexStream, stats: Arc<crate::telemetry::Stats>) -> U
     UdpTunnel::stream(
         Box::pin(reader),
         Box::pin(writer),
-        crate::flow::TcpTunnelGuard { _flow: None },
         stats,
         false,
         Duration::from_secs(1),
@@ -272,7 +271,6 @@ async fn blocked_download_retains_only_the_payload_and_still_cancels_or_times_ou
         let mut input = UdpTunnel::stream(
             Box::pin(reader),
             Box::pin(writer),
-            crate::flow::TcpTunnelGuard { _flow: None },
             forward.stats.clone(),
             false,
             forward.runtime.handshake_timeout,

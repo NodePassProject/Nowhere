@@ -18,7 +18,7 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
 use crate::common::Logger;
-use crate::flow::{BoxReader, BoxWriter, OpenFlowError, TcpTunnelGuard};
+use crate::flow::{BoxReader, BoxWriter, OpenFlowError};
 use crate::protocol::{
     AuthTransport, ConnectionRole, FlowKind, FlowRequest, SetupResult, Target, read_auth_frame,
     read_flow_start, read_request, write_setup_result,
@@ -168,7 +168,7 @@ async fn insert(fixture: &Fixture, reader: BoxReader, writer: BoxWriter, ttl: Du
         let shutdown = fixture.client.shutdown.clone();
         ember.tasks.lock().unwrap().spawn(async move {
             standby(
-                (reader, writer, TcpTunnelGuard { _flow: None }),
+                (reader, writer),
                 reservation,
                 Instant::now() + ttl,
                 &shutdown,

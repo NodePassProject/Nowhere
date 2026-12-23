@@ -10,11 +10,10 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_util::sync::CancellationToken;
 
-use crate::flow::TcpTunnel;
-use crate::flow::registered;
+use crate::flow::{ActiveFlow, TcpTunnel, registered};
 use crate::protocol::{SetupResult, Target};
 
-use super::{ActiveFlow, Forwarder, Incoming, Outlet};
+use super::{Forwarder, Incoming, Outlet};
 
 enum TcpTarget {
     Network(TcpStream),
@@ -92,7 +91,7 @@ impl Forwarder {
             result = incoming.result(SetupResult::Ready) => result?,
         }
         let _active = ActiveFlow::new(self.stats.clone(), false);
-        let (mut client_read, mut client_write, _client_guard) = incoming.into_tcp();
+        let (mut client_read, mut client_write) = incoming.into_tcp();
         let upload = async {
             let mut buffer = self.buffers.get_tcp_buffer();
             loop {

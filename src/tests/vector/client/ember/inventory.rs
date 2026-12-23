@@ -144,8 +144,8 @@ async fn fifo_single_claim_expiration_and_disconnect() {
         let mut first = inject(&fixture).await;
         let mut second = inject(&fixture).await;
         let (a, b) = tokio::join!(fixture.ember().claim(), fixture.ember().claim());
-        let ((_, mut a, _), _) = a.unwrap();
-        let ((_, mut b, _), _) = b.unwrap();
+        let ((_, mut a), _) = a.unwrap();
+        let ((_, mut b), _) = b.unwrap();
         a.write_all(b"a").await.unwrap();
         b.write_all(b"b").await.unwrap();
         assert_eq!(first.read_u8().await.unwrap(), b'a');
@@ -275,11 +275,11 @@ async fn establishing_connections_are_not_claimed_and_completion_sets_fifo_order
         wait_for(|| fixture.client.ember_ready_count() == 1).await;
         let mut first = fixture.authenticate(first).await;
         wait_for(|| fixture.client.ember_ready_count() == 2).await;
-        let ((_, mut writer, _), _) = fixture.ember().claim().await.unwrap();
+        let ((_, mut writer), _) = fixture.ember().claim().await.unwrap();
         writer.write_all(b"b").await.unwrap();
         writer.flush().await.unwrap();
         assert_eq!(second.read_u8().await.unwrap(), b'b');
-        let ((_, mut writer, _), _) = fixture.ember().claim().await.unwrap();
+        let ((_, mut writer), _) = fixture.ember().claim().await.unwrap();
         writer.write_all(b"a").await.unwrap();
         writer.flush().await.unwrap();
         assert_eq!(first.read_u8().await.unwrap(), b'a');
@@ -446,8 +446,7 @@ async fn concurrent_claims_deliver_each_standby_exactly_once() {
             let barrier = barrier.clone();
             claims.spawn(async move {
                 barrier.wait().await;
-                if let Some(((_, mut writer, _), _)) = client.ember.as_ref().unwrap().claim().await
-                {
+                if let Some(((_, mut writer), _)) = client.ember.as_ref().unwrap().claim().await {
                     writer.write_u8(id as u8).await.unwrap();
                     return true;
                 }
