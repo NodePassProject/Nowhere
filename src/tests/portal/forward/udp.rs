@@ -76,7 +76,7 @@ fn stream_tunnel(stream: DuplexStream, stats: Arc<crate::telemetry::Stats>) -> U
     UdpTunnel::stream(
         Box::pin(reader),
         Box::pin(writer),
-        crate::vector::TcpTunnelGuard { _flow: None },
+        crate::flow::TcpTunnelGuard { _flow: None },
         stats,
         false,
         Duration::from_secs(1),
@@ -232,7 +232,7 @@ async fn socks_target_receiver_preserves_address_and_releases_storage_before_wai
         let mut buffer = Vec::with_capacity(u16::MAX as usize + 262);
         for expected in [b"payload".as_slice(), b""] {
             let packet = receiver.recv(&mut buffer).await.unwrap().unwrap();
-            assert!(matches!(&packet, crate::vector::ReceivedUdpPacket::Buffered(range) if range.start == 0));
+            assert!(matches!(&packet, crate::flow::ReceivedUdpPacket::Buffered(range) if range.start == 0));
             let body = addressed_datagram(&Target::try_from("192.0.2.1:53").unwrap(), expected);
             assert_eq!(packet.payload(&buffer), body);
             assert_eq!(buffer.len(), body.len());
@@ -275,7 +275,7 @@ async fn blocked_download_retains_only_the_payload_and_still_cancels_or_times_ou
         let mut input = UdpTunnel::stream(
             Box::pin(reader),
             Box::pin(writer),
-            crate::vector::TcpTunnelGuard { _flow: None },
+            crate::flow::TcpTunnelGuard { _flow: None },
             forward.stats.clone(),
             false,
             forward.runtime.handshake_timeout,

@@ -23,7 +23,7 @@ async fn egress_direct_delivers_repeated_domain_datagrams_and_preserves_reply_so
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
             let client = h.client(carrier, false);
-            let mut tunnel = crate::vector::udp_flow::open_udp(client.clone())
+            let mut tunnel = crate::vector::client::open_udp(client.clone())
                 .await
                 .unwrap();
             let mut buffer = Vec::new();
@@ -124,7 +124,7 @@ async fn configured_udp_budget_child() {
     )
     .unwrap();
     let (target, echo) = udp_echo().await;
-    let mut tunnel = crate::vector::udp_flow::open_udp(client.clone())
+    let mut tunnel = crate::vector::client::open_udp(client.clone())
         .await
         .unwrap();
     let mut buffer = Vec::new();

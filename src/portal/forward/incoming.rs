@@ -9,10 +9,10 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
+use crate::flow::{BoxReader, BoxWriter, TcpTunnelGuard, UdpTunnel};
 use crate::protocol::{FlowKind, SetupResult, Target};
 use crate::telemetry::Stats;
 use crate::transport::QuicConnection;
-use crate::vector::{BoxReader, BoxWriter, TcpTunnelGuard, UdpTunnel};
 
 pub(crate) enum Incoming {
     Tls {

@@ -19,10 +19,11 @@ use crate::common::{
     reserve_udp_budget, udp_idle_timeout, udp_packet_error, unwrap_socks_datagram,
     wrap_socks_datagram, write_reply,
 };
+use crate::flow::{ReceivedUdpPacket, UdpTunnel};
 use crate::protocol::UDP_HEADER_LEN;
 use crate::transport::CarrierMode;
 use crate::vector::VectorInner;
-use crate::vector::udp_flow::{ReceivedUdpPacket, UdpTunnel, open_udp};
+use crate::vector::client::open_udp;
 
 pub(super) async fn run_udp_association(
     vector: Arc<VectorInner>,

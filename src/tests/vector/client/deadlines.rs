@@ -81,7 +81,7 @@ async fn tls_tcp_and_udp_share_handshake_and_ready_budget() {
             if kind == FlowKind::Tcp {
                 client.open_tcp(&target).await.err().unwrap()
             } else {
-                crate::vector::udp_flow::open_udp(client.clone())
+                crate::vector::client::open_udp(client.clone())
                     .await
                     .err()
                     .unwrap()

@@ -10,9 +10,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_util::sync::CancellationToken;
 
+use crate::flow::TcpTunnel;
 use crate::portal::egress;
 use crate::protocol::{SetupResult, Target};
-use crate::vector::TcpTunnel;
 
 use super::{ActiveFlow, Forwarder, Incoming, Outlet};
 
@@ -88,7 +88,7 @@ impl Forwarder {
         cancel: CancellationToken,
     ) -> Result<()> {
         tokio::select! {
-            _ = crate::vector::wait_connection_closed(target_connection) => return Ok(()),
+            _ = crate::flow::wait_connection_closed(target_connection) => return Ok(()),
             result = incoming.result(SetupResult::Ready) => result?,
         }
         let _active = ActiveFlow::new(self.stats.clone(), false);
@@ -140,7 +140,7 @@ impl Forwarder {
         tokio::select! {
             _ = cancel.cancelled() => Ok(()),
             _ = self.shutdown.cancelled() => Ok(()),
-            _ = crate::vector::wait_connection_closed(target_connection) => Ok(()),
+            _ = crate::flow::wait_connection_closed(target_connection) => Ok(()),
             result = async {
                 tokio::select! {
                     result = &mut upload => {

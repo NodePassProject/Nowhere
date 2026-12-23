@@ -4,5 +4,37 @@
 //! Shared business flows and forwarding.
 
 mod error;
+mod setup;
+mod tcp;
+mod udp;
+
+use std::pin::Pin;
+use std::sync::Arc;
+
+use crate::telemetry::Stats;
+use crate::transport::{AsyncReadAny, AsyncWriteAny};
 
 pub(crate) use error::{OpenFlowError, is_normal_close};
+pub(crate) use setup::{read_ready, write_start};
+pub(crate) use tcp::{TcpTunnel, TcpTunnelGuard, wait_connection_closed};
+pub(crate) use udp::{ReceivedUdpPacket, UdpTunnel, UdpTunnelReceiver, UdpTunnelSender};
+
+pub(crate) type BoxReader = Pin<Box<dyn AsyncReadAny>>;
+pub(crate) type BoxWriter = Pin<Box<dyn AsyncWriteAny>>;
+
+pub(crate) struct FlowGuard {
+    stats: Arc<Stats>,
+    udp: bool,
+}
+
+impl FlowGuard {
+    pub(crate) fn new(stats: Arc<Stats>, udp: bool) -> Self {
+        Self { stats, udp }
+    }
+}
+
+impl Drop for FlowGuard {
+    fn drop(&mut self) {
+        self.stats.remove_flow(self.udp);
+    }
+}

@@ -9,9 +9,9 @@ use anyhow::{Context, Result};
 use tokio_util::sync::CancellationToken;
 
 use crate::common::{OutboundUdpSocket, UdpSendState};
+use crate::flow::UdpTunnel;
 use crate::portal::egress;
 use crate::protocol::SetupResult;
-use crate::vector::UdpTunnel;
 
 use super::{ActiveFlow, Forwarder, Incoming, Outlet};
 
@@ -107,12 +107,12 @@ enum UdpTarget {
 
 enum TargetSender<'a> {
     Network(&'a OutboundUdpSocket),
-    Tunnel(&'a mut crate::vector::UdpTunnelSender),
+    Tunnel(&'a mut crate::flow::UdpTunnelSender),
 }
 
 enum TargetReceiver<'a> {
     Network(&'a OutboundUdpSocket),
-    Tunnel(&'a mut crate::vector::UdpTunnelReceiver),
+    Tunnel(&'a mut crate::flow::UdpTunnelReceiver),
 }
 
 impl UdpTarget {
@@ -143,12 +143,12 @@ impl TargetReceiver<'_> {
     async fn recv(
         &mut self,
         buffer: &mut Vec<u8>,
-    ) -> Result<Option<crate::vector::ReceivedUdpPacket>> {
+    ) -> Result<Option<crate::flow::ReceivedUdpPacket>> {
         match self {
             Self::Network(socket) => {
                 *buffer = Vec::new();
                 socket.recv_into(buffer).await?;
-                Ok(Some(crate::vector::ReceivedUdpPacket::Buffered(
+                Ok(Some(crate::flow::ReceivedUdpPacket::Buffered(
                     0..buffer.len(),
                 )))
             }

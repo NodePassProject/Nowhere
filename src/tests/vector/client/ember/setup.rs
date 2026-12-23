@@ -41,7 +41,7 @@ async fn first_cold_request_refills_before_ready_and_tcp_udp_share_inventory() {
         let tunnel = tunnel.unwrap();
         assert_eq!(fixture.client.stats.tcp_active.load(Ordering::Relaxed), 1);
         let (udp, ()) = tokio::join!(
-            crate::vector::udp_flow::open_udp(fixture.client.clone()),
+            crate::vector::client::open_udp(fixture.client.clone()),
             async {
                 request(&mut warm, FlowKind::Udp).await;
                 reply(&mut warm, SetupResult::Ready).await;

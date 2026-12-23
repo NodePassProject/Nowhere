@@ -49,7 +49,7 @@ async fn egress_quic_close_reclaims_tcp_flow_blocked_on_ingress_write() {
             crate::portal::forward::Incoming::Tls {
                 reader: Box::pin(reader),
                 writer: Box::pin(writer),
-                guard: crate::vector::TcpTunnelGuard { _flow: None },
+                guard: crate::flow::TcpTunnelGuard { _flow: None },
             },
             CancellationToken::new(),
         ));
@@ -125,7 +125,7 @@ async fn egress_exhaustion_child() {
         let (tunnel, (mut send, mut recv)) = tokio::join!(client.open_tcp(&target), accept_tcp(&peer));
         let mut tunnel = tunnel.unwrap();
         let (udp_tunnel, (udp_id, _udp_send, _udp_recv)) = tokio::join!(
-            crate::vector::udp_flow::open_udp(client.clone()),
+            crate::vector::client::open_udp(client.clone()),
             async {
                 let (mut send, mut recv) = peer.accept_bi().await.unwrap();
                 let id = crate::protocol::udp_flow_id(u64::from(recv.id()), true).unwrap();
@@ -271,7 +271,7 @@ async fn egress_source_binding_applies_only_to_targets_and_does_not_fallback() {
             Some(SetupResult::DialFailed)
         );
         assert_eq!(
-            crate::vector::udp_flow::open_udp(client.clone())
+            crate::vector::client::open_udp(client.clone())
                 .await
                 .err()
                 .unwrap()
@@ -347,7 +347,7 @@ async fn portal_passes_udp_domain_and_payload_unchanged_to_egress() {
             }
         });
         let client = h.client("tcp", false);
-        let mut tunnel = crate::vector::udp_flow::open_udp(client.clone())
+        let mut tunnel = crate::vector::client::open_udp(client.clone())
             .await
             .unwrap();
         assert!(tunnel.send(&request).await.unwrap());

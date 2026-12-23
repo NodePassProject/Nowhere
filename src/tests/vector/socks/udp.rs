@@ -9,9 +9,10 @@ use tokio::net::TcpListener;
 use url::Url;
 
 use crate::common::{Logger, encode_udp_packet_into};
+use crate::flow::TcpTunnelGuard;
 use crate::protocol::test_support::{addressed_datagram, read_udp_packet};
 use crate::protocol::{Target, write_udp_packet};
-use crate::vector::{TcpTunnelGuard, VectorRuntime as Vector};
+use crate::vector::VectorRuntime as Vector;
 
 use super::*;
 

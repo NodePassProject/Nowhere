@@ -12,10 +12,10 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use crate::flow::TcpTunnelGuard;
 use crate::portal::forward::Incoming;
 use crate::protocol::{AuthTransport, FlowKind, encode_auth_frame};
 use crate::transport::{ClientTls, MorphTcpStream, PortalClientConfig};
-use crate::vector::TcpTunnelGuard;
 
 use super::Egress;
 

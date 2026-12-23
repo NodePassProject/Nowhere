@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 
 use crate::common::Logger;
-use crate::vector::TcpTunnelGuard;
+use crate::flow::TcpTunnelGuard;
 
 use super::*;
 

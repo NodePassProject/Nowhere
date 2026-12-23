@@ -3,8 +3,8 @@
 
 //! Preserve target setup failures when reporting the rejection also fails.
 
+use crate::flow::TcpTunnelGuard;
 use crate::protocol::Target;
-use crate::vector::TcpTunnelGuard;
 
 use super::*;
 

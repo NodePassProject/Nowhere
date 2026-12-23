@@ -210,7 +210,7 @@ async fn normal_tcp_and_udp_first_flows_pipeline_on_stream_zero_and_reuse_withou
                     .await
                     .unwrap();
             } else {
-                let mut flow = crate::vector::udp_flow::open_udp(client.clone())
+                let mut flow = crate::vector::client::open_udp(client.clone())
                     .await
                     .unwrap();
                 flow.close().await;

@@ -224,10 +224,10 @@ async fn a_full_udp_flow_queue_does_not_block_another_flow_and_counters_reclaim(
     let h = Harness::new("direct", false).await;
     let (target, echo) = udp_echo().await;
     let client = h.client("udp", false);
-    let mut slow = crate::vector::udp_flow::open_udp(client.clone())
+    let mut slow = crate::vector::client::open_udp(client.clone())
         .await
         .unwrap();
-    let mut fast = crate::vector::udp_flow::open_udp(client.clone())
+    let mut fast = crate::vector::client::open_udp(client.clone())
         .await
         .unwrap();
     for i in 0..256 {
@@ -322,7 +322,7 @@ async fn malformed_udp_datagrams_and_control_close_preserve_concurrent_tcp() {
     let (tcp_target, tcp_echo) = tcp_echo().await;
     let (udp_target, udp_echo) = udp_echo().await;
     let mut tcp = client.open_tcp(&tcp_target).await.unwrap();
-    let mut udp = crate::vector::udp_flow::open_udp(client.clone())
+    let mut udp = crate::vector::client::open_udp(client.clone())
         .await
         .unwrap();
     let body = addressed_datagram(&udp_target, b"valid after invalid");

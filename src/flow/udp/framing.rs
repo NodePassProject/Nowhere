@@ -69,5 +69,5 @@ impl UotReadState {
 }
 
 #[cfg(test)]
-#[path = "../../tests/vector/udp_flow/framing.rs"]
+#[path = "../../tests/flow/udp/framing.rs"]
 mod tests;

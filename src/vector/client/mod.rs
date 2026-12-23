@@ -19,13 +19,15 @@ use tokio_util::sync::CancellationToken;
 
 use crate::protocol::{
     AuthTransport, Credentials, FlowRequest, SetupResult, Target, encode_auth_frame,
-    encode_flow_request_into,
 };
 use crate::telemetry::Stats;
 use crate::transport::QuicConnection;
 
 use self::ember::Ember;
-use super::{BoxReader, BoxWriter, OpenFlowError, TcpTunnel, TcpTunnelGuard};
+use crate::flow::{
+    BoxReader, BoxWriter, FlowGuard, OpenFlowError, TcpTunnel, TcpTunnelGuard, UdpTunnel,
+    read_ready, write_start,
+};
 use crate::transport::{CarrierMode, ClientTls, PortalClientConfig};
 
 type TlsFlow = (BoxReader, BoxWriter, TcpTunnelGuard);
@@ -110,7 +112,7 @@ impl PortalClient {
         };
         if self.account_stats {
             self.stats.add_flow(false);
-            guard._flow = Some(super::flow::FlowGuard::new(self.stats.clone(), false));
+            guard._flow = Some(FlowGuard::new(self.stats.clone(), false));
         }
         Ok(TcpTunnel::new(
             reader,
@@ -245,21 +247,32 @@ async fn connect_tls(
     ))
 }
 
-pub(crate) async fn write_start(writer: &mut BoxWriter, flow: FlowRequest<'_>) -> Result<()> {
-    let mut request = [0; crate::protocol::TARGET_MAX_ENCODED_LEN + 1];
-    let length = encode_flow_request_into(flow, &mut request)?;
-    writer.write_all(&request[..length]).await?;
-    writer.flush().await?;
-    Ok(())
-}
-
-pub(crate) async fn read_ready(reader: &mut BoxReader) -> std::result::Result<(), OpenFlowError> {
-    let result = crate::protocol::read_setup_result(reader)
-        .await
-        .map_err(OpenFlowError::Protocol)?;
-    match result {
-        SetupResult::Ready => Ok(()),
-        result => Err(OpenFlowError::Setup(result)),
+pub(crate) async fn open_udp(
+    client: Arc<PortalClient>,
+) -> std::result::Result<UdpTunnel, OpenFlowError> {
+    if client.config.net == crate::transport::CarrierMode::Tcp {
+        let (reader, writer, guard) = client.open_tls_flow(FlowRequest::Udp).await?;
+        Ok(UdpTunnel::stream(
+            reader,
+            writer,
+            guard,
+            client.stats.clone(),
+            client.account_stats,
+            client.config.handshake_timeout,
+        ))
+    } else {
+        let flow = client.open_quic_flow(FlowRequest::Udp).await?;
+        let (route, datagrams) = flow.udp.expect("UDP Flow route");
+        let tunnel = UdpTunnel::quic(
+            route,
+            datagrams,
+            flow.send,
+            flow.recv,
+            client.stats.clone(),
+            client.account_stats,
+        );
+        tunnel.activate();
+        Ok(tunnel)
     }
 }
 

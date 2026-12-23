@@ -1,30 +1,25 @@
 // Copyright (C) 2026 NodePassProject <https://github.com/NodePassProject>
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! TCP flow setup, carrier ownership, and bidirectional relay.
+//! Vector TCP flow setup, SOCKS replies, and bidirectional relay.
 
-use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::task::{Context as TaskContext, Poll};
 
 use anyhow::Result;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
 use crate::common::{
     REPLY_CONNECTION_NOT_ALLOWED, REPLY_GENERAL_FAILURE, REPLY_HOST_UNREACHABLE,
-    REPLY_NETWORK_UNREACHABLE, REPLY_SUCCEEDED, SocksAddress, tcp_read_timeout,
+    REPLY_NETWORK_UNREACHABLE, SocksAddress, tcp_read_timeout,
 };
-use crate::flow::OpenFlowError;
-use crate::protocol::{Carrier, SetupResult, Target};
+use crate::flow::{OpenFlowError, TcpTunnel, wait_connection_closed};
+use crate::protocol::{SetupResult, Target};
 use crate::transport::read_with_flush;
 
 use super::{PortalClient, VectorInner};
-
-pub(crate) type BoxReader = Pin<Box<dyn crate::transport::AsyncReadAny>>;
-pub(crate) type BoxWriter = Pin<Box<dyn crate::transport::AsyncWriteAny>>;
 
 pub(super) fn to_target(address: SocksAddress) -> Result<Target> {
     match address {
@@ -46,116 +41,6 @@ pub(super) fn socks_reply(error: &OpenFlowError) -> u8 {
     }
 }
 
-pub(crate) struct FlowGuard {
-    stats: Arc<crate::telemetry::Stats>,
-    udp: bool,
-}
-
-impl FlowGuard {
-    pub(crate) fn new(stats: Arc<crate::telemetry::Stats>, udp: bool) -> Self {
-        Self { stats, udp }
-    }
-}
-
-impl Drop for FlowGuard {
-    fn drop(&mut self) {
-        self.stats.remove_flow(self.udp);
-    }
-}
-
-pub(crate) struct TcpTunnel {
-    reader: BoxReader,
-    writer: BoxWriter,
-    _guard: TcpTunnelGuard,
-    carrier: Carrier,
-    pub(in crate::vector) connection: Option<quinn::Connection>,
-}
-
-pub(crate) struct TcpTunnelGuard {
-    pub(crate) _flow: Option<FlowGuard>,
-}
-
-impl TcpTunnel {
-    pub(crate) fn new(
-        reader: BoxReader,
-        writer: BoxWriter,
-        carrier: Carrier,
-        guard: TcpTunnelGuard,
-        connection: Option<quinn::Connection>,
-    ) -> Self {
-        Self {
-            reader,
-            writer,
-            _guard: guard,
-            carrier,
-            connection,
-        }
-    }
-
-    pub(in crate::vector) fn socks_reply(&self) -> u8 {
-        REPLY_SUCCEEDED
-    }
-
-    pub(crate) fn carrier(&self) -> Carrier {
-        self.carrier
-    }
-
-    pub(crate) fn into_parts(
-        self,
-    ) -> (
-        BoxReader,
-        BoxWriter,
-        TcpTunnelGuard,
-        Option<quinn::Connection>,
-    ) {
-        (self.reader, self.writer, self._guard, self.connection)
-    }
-
-    pub(crate) async fn close(mut self) -> std::io::Result<()> {
-        self.writer.shutdown().await
-    }
-}
-
-pub(crate) async fn wait_connection_closed(connection: &Option<quinn::Connection>) {
-    match connection {
-        Some(connection) => {
-            connection.closed().await;
-        }
-        None => std::future::pending().await,
-    }
-}
-
-impl AsyncRead for TcpTunnel {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut TaskContext<'_>,
-        buffer: &mut tokio::io::ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        self.reader.as_mut().poll_read(cx, buffer)
-    }
-}
-
-impl AsyncWrite for TcpTunnel {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut TaskContext<'_>,
-        buffer: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
-        self.writer.as_mut().poll_write(cx, buffer)
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<std::io::Result<()>> {
-        self.writer.as_mut().poll_flush(cx)
-    }
-
-    fn poll_shutdown(
-        mut self: Pin<&mut Self>,
-        cx: &mut TaskContext<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        self.writer.as_mut().poll_shutdown(cx)
-    }
-}
-
 pub(crate) async fn open_tcp(
     client: Arc<PortalClient>,
     target: &Target,
@@ -170,20 +55,20 @@ pub(in crate::vector) async fn relay_tcp(
 ) -> Result<()> {
     {
         let (mut client_read, mut client_write) = client.split();
+        let (reader, writer, connection) = tunnel.parts_mut();
         let client_to_portal = async {
             let mut buffer = vector.buffers.get_tcp_buffer();
             loop {
-                let read =
-                    read_with_flush(client_read.read(&mut buffer), &mut tunnel.writer).await?;
+                let read = read_with_flush(client_read.read(&mut buffer), writer).await?;
                 if read == 0 {
                     drop(buffer);
-                    tunnel.writer.shutdown().await?;
+                    writer.shutdown().await?;
                     return Ok::<(), anyhow::Error>(());
                 }
                 if let Some(rate) = &vector.rate_limiter {
                     rate.wait_read(read as i64).await;
                 }
-                tunnel.writer.write_all(&buffer[..read]).await?;
+                writer.write_all(&buffer[..read]).await?;
 
                 vector
                     .stats
@@ -194,8 +79,7 @@ pub(in crate::vector) async fn relay_tcp(
         let portal_to_client = async {
             let mut buffer = vector.buffers.get_tcp_buffer();
             loop {
-                let read =
-                    read_with_flush(tunnel.reader.read(&mut buffer), &mut client_write).await?;
+                let read = read_with_flush(reader.read(&mut buffer), &mut client_write).await?;
                 if read == 0 {
                     drop(buffer);
                     client_write.shutdown().await?;
@@ -227,7 +111,7 @@ pub(in crate::vector) async fn relay_tcp(
             }
         };
         tokio::select! {
-            _ = wait_connection_closed(&tunnel.connection) => Ok(()),
+            _ = wait_connection_closed(connection) => Ok(()),
             result = relay => result,
         }
     }

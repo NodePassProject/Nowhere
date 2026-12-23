@@ -14,10 +14,10 @@ use anyhow::{Context, Result};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::OwnedSemaphorePermit;
 
+use crate::flow::{BoxReader, BoxWriter, TcpTunnel, TcpTunnelGuard, UdpTunnel};
 use crate::protocol::{Carrier, FlowRequest, SetupResult, Target};
 use crate::telemetry::Stats;
 use crate::transport::{MorphTcpStream, QuicConnection};
-use crate::vector::{BoxReader, BoxWriter, TcpTunnel, TcpTunnelGuard, UdpTunnel};
 
 use self::registry::Selected;
 
@@ -98,8 +98,8 @@ pub(crate) async fn open_tcp(registry: &EgressRegistry, target: &Target) -> Resu
                 .await
                 .context("Egress TLS claim cancelled")?
                 .into_parts();
-            crate::vector::client::write_start(&mut writer, FlowRequest::Tcp(target)).await?;
-            crate::vector::client::read_ready(&mut reader).await?;
+            crate::flow::write_start(&mut writer, FlowRequest::Tcp(target)).await?;
+            crate::flow::read_ready(&mut reader).await?;
             Ok(TcpTunnel::new(
                 reader,
                 writer,
@@ -132,8 +132,8 @@ pub(crate) async fn open_udp(
                 .await
                 .context("Egress TLS claim cancelled")?
                 .into_parts();
-            crate::vector::client::write_start(&mut writer, FlowRequest::Udp).await?;
-            crate::vector::client::read_ready(&mut reader).await?;
+            crate::flow::write_start(&mut writer, FlowRequest::Udp).await?;
+            crate::flow::read_ready(&mut reader).await?;
             Ok(UdpTunnel::stream(
                 reader,
                 writer,

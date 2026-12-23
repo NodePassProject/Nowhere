@@ -7,7 +7,6 @@ pub(crate) mod client;
 pub(crate) mod config;
 mod flow;
 mod socks;
-pub(crate) mod udp_flow;
 
 use std::sync::Arc;
 
@@ -26,11 +25,6 @@ use crate::telemetry::{InstanceRole, Stats, TelemetryServer};
 use self::config::VectorConfig;
 
 pub(crate) use self::client::PortalClient;
-pub(crate) use self::flow::{
-    BoxReader, BoxWriter, TcpTunnel, TcpTunnelGuard, wait_connection_closed,
-};
-pub(crate) use self::udp_flow::{ReceivedUdpPacket, UdpTunnel, UdpTunnelReceiver, UdpTunnelSender};
-pub(crate) use crate::flow::OpenFlowError;
 
 const SOCKS_CLIENT_RESOURCE_LIMIT: usize = 1024;
 

@@ -23,7 +23,7 @@ impl UdpTunnelSender {
         self.send_inner(payload, None).await
     }
 
-    pub(in crate::vector) async fn send_prefixed(&mut self, mut frame: BytesMut) -> Result<bool> {
+    pub(crate) async fn send_prefixed(&mut self, mut frame: BytesMut) -> Result<bool> {
         let UdpSendTransport::Quic { id, .. } = &self.transport else {
             bail!("prefixed UDP packet requires QUIC");
         };
@@ -79,7 +79,7 @@ impl UdpTunnelReceiver {
         self.recv_into_with_prefix(payload, 0).await
     }
 
-    pub(in crate::vector) async fn recv_into_with_prefix(
+    pub(crate) async fn recv_into_with_prefix(
         &mut self,
         payload: &mut Vec<u8>,
         prefix_len: usize,
@@ -150,5 +150,5 @@ impl ReceivedUdpPacket {
 }
 
 #[cfg(test)]
-#[path = "../../tests/vector/udp_flow/io.rs"]
+#[path = "../../tests/flow/udp/io.rs"]
 mod tests;

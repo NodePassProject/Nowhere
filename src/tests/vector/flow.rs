@@ -3,14 +3,18 @@
 
 //! SOCKS reply mapping and relay lifetimes during half-close and cancellation.
 
+use std::pin::Pin;
 use std::sync::atomic::AtomicBool;
+use std::task::{Context as TaskContext, Poll};
 use std::time::Duration;
 
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::Url;
 
 use crate::common::Logger;
+use crate::flow::TcpTunnelGuard;
+use crate::protocol::Carrier;
 use crate::vector::VectorRuntime;
 
 use super::*;

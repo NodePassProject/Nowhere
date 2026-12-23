@@ -278,7 +278,7 @@ async fn exchange(client: &Arc<PortalClient>, tcp: &Target, udp: &Target) {
         .unwrap();
     assert_eq!(received, payload);
     drop(tunnel);
-    let mut tunnel = crate::vector::udp_flow::open_udp(client.clone())
+    let mut tunnel = crate::vector::client::open_udp(client.clone())
         .await
         .unwrap();
     let mut buffer = Vec::new();

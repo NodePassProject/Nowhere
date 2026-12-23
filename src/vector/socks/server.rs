@@ -18,8 +18,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::common::{
     COMMAND_BIND, COMMAND_CONNECT, COMMAND_UDP_ASSOCIATE, REPLY_ADDRESS_NOT_SUPPORTED,
-    REPLY_COMMAND_NOT_SUPPORTED, SocksAddress, authenticate, bind_udp_addrs, read_request,
-    write_reply,
+    REPLY_COMMAND_NOT_SUPPORTED, REPLY_SUCCEEDED, SocksAddress, authenticate, bind_udp_addrs,
+    read_request, write_reply,
 };
 
 use self::udp::run_udp_association;
@@ -150,17 +150,16 @@ async fn handle_client(
             match opened {
                 Ok(tunnel) => {
                     drop(target);
-                    let reply = tunnel.socks_reply();
                     let unspecified = SocksAddress::unspecified();
                     tokio::select! {
                         biased;
                         _ = shutdown.cancelled() => {
                             return Ok(());
                         }
-                        _ = crate::vector::wait_connection_closed(&tunnel.connection) => return Ok(()),
+                        _ = crate::flow::wait_connection_closed(tunnel.connection()) => return Ok(()),
                         result = write_reply(
                             &mut stream,
-                            reply,
+                            REPLY_SUCCEEDED,
                             &unspecified,
                         ) => {
                             if let Err(error) = result && !crate::flow::is_normal_close(&error) {

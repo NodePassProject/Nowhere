@@ -27,7 +27,7 @@ impl Drop for ConnectionAttempt {
 }
 
 impl PortalClient {
-    pub(crate) async fn open_quic_flow(
+    pub(super) async fn open_quic_flow(
         &self,
         request: FlowRequest<'_>,
     ) -> std::result::Result<QuicFlow, OpenFlowError> {

@@ -15,14 +15,11 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::common::BudgetedDatagram;
-use crate::flow::OpenFlowError;
-use crate::protocol::FlowRequest;
 use crate::telemetry::Stats;
 use crate::transport::{QuicConnection, UdpRoute};
 
 use self::framing::UotReadState;
-use super::PortalClient;
-use super::flow::{BoxReader, BoxWriter, FlowGuard, TcpTunnelGuard};
+use super::{BoxReader, BoxWriter, FlowGuard, TcpTunnelGuard};
 
 pub(crate) use self::io::ReceivedUdpPacket;
 
@@ -201,35 +198,6 @@ impl Drop for UdpTunnel {
     }
 }
 
-pub(crate) async fn open_udp(
-    client: Arc<PortalClient>,
-) -> std::result::Result<UdpTunnel, OpenFlowError> {
-    if client.config.net == crate::transport::CarrierMode::Tcp {
-        let (reader, writer, guard) = client.open_tls_flow(FlowRequest::Udp).await?;
-        Ok(UdpTunnel::stream(
-            reader,
-            writer,
-            guard,
-            client.stats.clone(),
-            client.account_stats,
-            client.config.handshake_timeout,
-        ))
-    } else {
-        let flow = client.open_quic_flow(FlowRequest::Udp).await?;
-        let (route, datagrams) = flow.udp.expect("UDP Flow route");
-        let tunnel = UdpTunnel::quic(
-            route,
-            datagrams,
-            flow.send,
-            flow.recv,
-            client.stats.clone(),
-            client.account_stats,
-        );
-        tunnel.activate();
-        Ok(tunnel)
-    }
-}
-
 #[cfg(test)]
-#[path = "../../tests/vector/udp_flow/mod.rs"]
+#[path = "../../tests/flow/udp/mod.rs"]
 mod tests;

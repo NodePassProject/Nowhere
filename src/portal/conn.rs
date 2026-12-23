@@ -14,9 +14,9 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use crate::flow::TcpTunnelGuard;
 use crate::protocol::{AUTH_EXPORTER_LABEL, AuthTransport, ConnectionRole, read_auth_frame};
 use crate::transport::{MorphTcpStream, QuicConnection};
-use crate::vector::TcpTunnelGuard;
 
 use super::{
     PortalInner, admission::UnauthenticatedGuard, egress::TlsConnection, forward::Incoming,

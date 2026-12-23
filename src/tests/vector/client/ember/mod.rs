@@ -18,13 +18,13 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
 use crate::common::Logger;
+use crate::flow::{BoxReader, BoxWriter, OpenFlowError, TcpTunnelGuard};
 use crate::protocol::{
     AuthTransport, ConnectionRole, FlowKind, FlowRequest, SetupResult, Target, read_auth_frame,
     read_flow_start, read_request, write_setup_result,
 };
 use crate::telemetry::Stats;
 use crate::transport::MorphTcpStream;
-use crate::vector::{BoxReader, BoxWriter, OpenFlowError, TcpTunnelGuard};
 
 use super::*;
 
