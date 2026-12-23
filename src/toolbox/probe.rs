@@ -12,7 +12,7 @@ use url::Url;
 
 use crate::common::shutdown_timeout;
 use crate::protocol::{Carrier, Credentials, SetupResult, Target};
-use crate::transport::Stats;
+use crate::telemetry::Stats;
 use crate::vector::{PortalClient, PortalClientConfig};
 
 use super::diagnostic::connection_failure_reason;

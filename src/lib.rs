@@ -5,6 +5,7 @@
 
 mod common;
 mod egress;
+mod flow;
 mod portal;
 mod protocol;
 mod telemetry;

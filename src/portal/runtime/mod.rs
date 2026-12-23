@@ -142,7 +142,7 @@ pub(super) async fn tcp_loop(
                             },
                         };
                         let outcome = conn::tcp(p.clone(), stream, admission, accepted_at, permit).await;
-                        if let Err(error) = &outcome && !crate::common::is_normal_close(error) {
+                        if let Err(error) = &outcome && !crate::flow::is_normal_close(error) {
                             p.forward.logger.error(format_args!("tls connection failed: {error:#}"));
                         }
                         outcome.unwrap_or(conn::TcpOutcome::Closed)
@@ -268,7 +268,7 @@ pub(super) async fn quic_loop(
                 let p = portal.clone();
                 tasks.spawn(async move {
                     let _permit = permit;
-                    if let Err(error) = conn::quic(p.clone(), incoming, admission).await && !crate::common::is_normal_close(&error) {
+                    if let Err(error) = conn::quic(p.clone(), incoming, admission).await && !crate::flow::is_normal_close(&error) {
                         p.forward.logger.error(format_args!("quic connection failed: {error:#}"));
                     }
                 });

@@ -48,7 +48,7 @@ impl Forwarder {
                 let _ = incoming
                     .result(
                         error
-                            .downcast_ref::<crate::vector::OpenFlowError>()
+                            .downcast_ref::<crate::flow::OpenFlowError>()
                             .and_then(|e| e.setup_result())
                             .unwrap_or(SetupResult::DialFailed),
                     )
@@ -60,7 +60,7 @@ impl Forwarder {
             && connection.connection.max_datagram_size().is_none()
         {
             incoming.result(SetupResult::InternalError).await?;
-            return Err(crate::vector::OpenFlowError::Setup(SetupResult::InternalError).into());
+            return Err(crate::flow::OpenFlowError::Setup(SetupResult::InternalError).into());
         }
         let pending = match &incoming {
             Incoming::Quic {

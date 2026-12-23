@@ -24,7 +24,7 @@ use crate::common::{
 
 use self::udp::run_udp_association;
 use super::super::VectorInner;
-use super::super::flow::{open_tcp, relay_tcp, to_target};
+use super::super::flow::{open_tcp, relay_tcp, socks_reply, to_target};
 
 const TCP_LISTEN_BACKLOG: i32 = 1024;
 
@@ -70,7 +70,7 @@ pub(in crate::vector) async fn serve_listener(
                     let shutdown = shutdown.clone();
                     clients.spawn(async move {
                         let _admission = admission;
-                        if let Err(error) = handle_client(vector.clone(), stream, peer, shutdown).await && !crate::common::is_normal_close(&error) {
+                        if let Err(error) = handle_client(vector.clone(), stream, peer, shutdown).await && !crate::flow::is_normal_close(&error) {
                             vector.logger.error(format_args!(
                                 "socks client failed: {error:#}"
                             ));
@@ -163,7 +163,7 @@ async fn handle_client(
                             reply,
                             &unspecified,
                         ) => {
-                            if let Err(error) = result && !crate::common::is_normal_close(&error) {
+                            if let Err(error) = result && !crate::flow::is_normal_close(&error) {
                                 return Err(error);
                             }
                         },
@@ -176,7 +176,7 @@ async fn handle_client(
                 Err(error) => {
                     let _ = write_reply(
                         &mut stream,
-                        error.socks_reply(),
+                        socks_reply(&error),
                         &SocksAddress::unspecified(),
                     )
                     .await;

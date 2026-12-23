@@ -13,7 +13,7 @@ async fn registry_round_trips_and_endpoint_is_local() {
     let server = TelemetryServer::bind(
         InstanceRole::Portal,
         "secret",
-        std::sync::Arc::new(crate::transport::Stats::default()),
+        std::sync::Arc::new(crate::telemetry::Stats::default()),
     )
     .unwrap();
     let value: serde_json::Value =
@@ -55,7 +55,7 @@ async fn namespace_mismatch_is_ignored_without_deletion() {
     let server = TelemetryServer::bind(
         InstanceRole::Portal,
         "local",
-        std::sync::Arc::new(crate::transport::Stats::default()),
+        std::sync::Arc::new(crate::telemetry::Stats::default()),
     )
     .unwrap();
     let mut value: serde_json::Value =
@@ -80,7 +80,7 @@ async fn symlink_registry_is_rejected_without_following_it() {
     let server = TelemetryServer::bind(
         InstanceRole::Portal,
         "local",
-        std::sync::Arc::new(crate::transport::Stats::default()),
+        std::sync::Arc::new(crate::telemetry::Stats::default()),
     )
     .unwrap();
     let link = server.registry_path.with_extension("link");

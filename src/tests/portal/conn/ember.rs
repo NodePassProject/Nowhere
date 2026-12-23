@@ -32,7 +32,7 @@ async fn ember_tls_standby_and_claim_hold_only_their_expected_permits() {
                 config,
                 &credentials,
                 h.inner.runtime.udp_queue_bytes,
-                Arc::new(crate::transport::Stats::default()),
+                Arc::new(crate::telemetry::Stats::default()),
                 CancellationToken::new(),
             )
             .unwrap();

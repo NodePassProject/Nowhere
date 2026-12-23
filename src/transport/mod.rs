@@ -3,15 +3,11 @@
 
 //! Transport support primitives for buffers, rate limits, and counters.
 
-mod buffers;
 mod morph;
 mod owned_io;
 mod quic;
 mod quic_runtime;
-mod rate;
-mod stats;
 
-pub(crate) use buffers::{Buffers, get_udp_buffer, reserve_bounded};
 pub(crate) use morph::{
     AuthenticatedPrelude, ClientPrelude, MorphKeys, MorphTcpStream, UdpRole, configure_morph_mtu,
     morph_endpoint_config, parse_morph, validate_tcp_prelude_env, validate_udp_prelude_env,
@@ -20,5 +16,3 @@ pub(crate) use morph::{
 pub(crate) use owned_io::{AsyncReadAny, AsyncWriteAny, read_with_flush};
 pub(crate) use quic::transport_flow_control;
 pub(crate) use quic_runtime::{QuicConnection, UdpRoute};
-pub(crate) use rate::RateLimiter;
-pub use stats::Stats;

@@ -3,8 +3,8 @@
 
 //! SOCKS5 UDP packet headers and payload framing.
 
+use crate::common::reserve_bounded;
 use crate::protocol::{UDP_PACKET_MAX, decode_target_ref};
-use crate::transport::reserve_bounded;
 
 pub(crate) fn unwrap_socks_datagram(packet: &[u8]) -> Option<&[u8]> {
     let body = packet.strip_prefix(&[0, 0, 0])?;

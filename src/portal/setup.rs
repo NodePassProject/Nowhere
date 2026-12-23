@@ -10,13 +10,15 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
+use crate::common::{Buffers, RateLimiter};
 use crate::common::{
     DialPolicy, Logger, OutboundDialer, ServiceEndpoint, SocksConfig,
     new_server_configs_with_reload_interval, parse_rate, query_first, rate_limit_bytes_per_second,
     resolve_bind_addrs,
 };
 use crate::protocol::Credentials;
-use crate::transport::{Buffers, MorphKeys, RateLimiter, Stats, parse_morph};
+use crate::telemetry::Stats;
+use crate::transport::{MorphKeys, parse_morph};
 
 use super::{
     Portal, PortalInner, admission,

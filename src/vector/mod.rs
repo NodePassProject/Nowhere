@@ -19,19 +19,21 @@ use tokio::time::{Instant, timeout_at};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-use crate::common::{Logger, ShutdownSignals, rate_limit_bytes_per_second, shutdown_timeout};
-use crate::telemetry::{InstanceRole, TelemetryServer};
-use crate::transport::{Buffers, RateLimiter, Stats};
+use crate::common::{
+    Buffers, Logger, RateLimiter, ShutdownSignals, rate_limit_bytes_per_second, shutdown_timeout,
+};
+use crate::telemetry::{InstanceRole, Stats, TelemetryServer};
 
 use self::config::VectorConfig;
 
 pub(crate) use self::client::PortalClient;
 pub(crate) use self::config::PortalClientConfig;
 pub(crate) use self::flow::{
-    BoxReader, BoxWriter, OpenFlowError, TcpTunnel, TcpTunnelGuard, wait_connection_closed,
+    BoxReader, BoxWriter, TcpTunnel, TcpTunnelGuard, wait_connection_closed,
 };
 pub(crate) use self::tls::fetch_certificate_fingerprint;
 pub(crate) use self::udp_flow::{ReceivedUdpPacket, UdpTunnel, UdpTunnelReceiver, UdpTunnelSender};
+pub(crate) use crate::flow::OpenFlowError;
 
 const SOCKS_CLIENT_RESOURCE_LIMIT: usize = 1024;
 

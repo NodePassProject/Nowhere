@@ -22,7 +22,7 @@ pub(crate) struct TelemetryServer {
     listener: Listener,
     pub(super) endpoint: String,
     descriptor: Arc<crate::telemetry::wire::InstanceDescriptor>,
-    stats: Arc<crate::transport::Stats>,
+    stats: Arc<crate::telemetry::Stats>,
     clients: Arc<Semaphore>,
     pub(super) registry_path: PathBuf,
 }
@@ -31,7 +31,7 @@ impl TelemetryServer {
     pub(crate) fn bind(
         role: crate::telemetry::InstanceRole,
         endpoint: impl Into<String>,
-        stats: Arc<crate::transport::Stats>,
+        stats: Arc<crate::telemetry::Stats>,
     ) -> Result<Self> {
         let descriptor = crate::telemetry::wire::InstanceDescriptor::current(role, endpoint)?;
         let name = descriptor.registry_name();
@@ -107,7 +107,7 @@ impl TelemetryServer {
 async fn serve_client(
     stream: Stream,
     descriptor: Arc<crate::telemetry::wire::InstanceDescriptor>,
-    stats: Arc<crate::transport::Stats>,
+    stats: Arc<crate::telemetry::Stats>,
     shutdown: CancellationToken,
 ) -> Result<()> {
     let (mut reader, mut writer) = tokio::io::split(stream);

@@ -110,7 +110,7 @@ async fn cipher_mismatch_prevents_tls_and_quic_flows() {
                 config,
                 &credentials,
                 h.inner.runtime.udp_queue_bytes,
-                Arc::new(crate::transport::Stats::default()),
+                Arc::new(crate::telemetry::Stats::default()),
                 true,
                 CancellationToken::new(),
             )

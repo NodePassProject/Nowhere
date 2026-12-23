@@ -15,12 +15,14 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::common::BudgetedDatagram;
+use crate::flow::OpenFlowError;
 use crate::protocol::FlowRequest;
-use crate::transport::{QuicConnection, Stats, UdpRoute};
+use crate::telemetry::Stats;
+use crate::transport::{QuicConnection, UdpRoute};
 
 use self::framing::UotReadState;
 use super::PortalClient;
-use super::flow::{BoxReader, BoxWriter, FlowGuard, OpenFlowError, TcpTunnelGuard};
+use super::flow::{BoxReader, BoxWriter, FlowGuard, TcpTunnelGuard};
 
 pub(crate) use self::io::ReceivedUdpPacket;
 

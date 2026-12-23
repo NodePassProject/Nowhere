@@ -17,6 +17,7 @@ use crate::common::{
     REPLY_CONNECTION_NOT_ALLOWED, REPLY_GENERAL_FAILURE, REPLY_HOST_UNREACHABLE,
     REPLY_NETWORK_UNREACHABLE, REPLY_SUCCEEDED, SocksAddress, tcp_read_timeout,
 };
+use crate::flow::OpenFlowError;
 use crate::protocol::{Carrier, SetupResult, Target};
 use crate::transport::read_with_flush;
 
@@ -32,54 +33,26 @@ pub(super) fn to_target(address: SocksAddress) -> Result<Target> {
     }
 }
 
-#[derive(Debug)]
-pub(crate) enum OpenFlowError {
-    Cancelled,
-    Setup(SetupResult),
-    Transport(anyhow::Error),
-    Protocol(anyhow::Error),
-}
-
-impl OpenFlowError {
-    pub(super) fn socks_reply(&self) -> u8 {
-        match self {
-            Self::Cancelled => REPLY_GENERAL_FAILURE,
-            Self::Setup(SetupResult::InvalidRequest | SetupResult::FlowLimit) => {
-                REPLY_CONNECTION_NOT_ALLOWED
-            }
-            Self::Setup(SetupResult::DialFailed) => REPLY_HOST_UNREACHABLE,
-            Self::Setup(_) => REPLY_GENERAL_FAILURE,
-            Self::Transport(_) => REPLY_NETWORK_UNREACHABLE,
-            Self::Protocol(_) => REPLY_GENERAL_FAILURE,
+pub(super) fn socks_reply(error: &OpenFlowError) -> u8 {
+    match error {
+        OpenFlowError::Cancelled => REPLY_GENERAL_FAILURE,
+        OpenFlowError::Setup(SetupResult::InvalidRequest | SetupResult::FlowLimit) => {
+            REPLY_CONNECTION_NOT_ALLOWED
         }
-    }
-
-    pub(crate) fn setup_result(&self) -> Option<SetupResult> {
-        match self {
-            Self::Setup(result) => Some(*result),
-            Self::Cancelled | Self::Transport(_) | Self::Protocol(_) => None,
-        }
-    }
-}
-
-impl std::fmt::Display for OpenFlowError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Cancelled => formatter.write_str("operation cancelled"),
-            Self::Setup(result) => write!(formatter, "flow setup rejected: {}", result.as_str()),
-            Self::Transport(_) => formatter.write_str("flow transport failed"),
-            Self::Protocol(_) => formatter.write_str("flow protocol failed"),
-        }
+        OpenFlowError::Setup(SetupResult::DialFailed) => REPLY_HOST_UNREACHABLE,
+        OpenFlowError::Setup(_) => REPLY_GENERAL_FAILURE,
+        OpenFlowError::Transport(_) => REPLY_NETWORK_UNREACHABLE,
+        OpenFlowError::Protocol(_) => REPLY_GENERAL_FAILURE,
     }
 }
 
 pub(crate) struct FlowGuard {
-    stats: Arc<crate::transport::Stats>,
+    stats: Arc<crate::telemetry::Stats>,
     udp: bool,
 }
 
 impl FlowGuard {
-    pub(crate) fn new(stats: Arc<crate::transport::Stats>, udp: bool) -> Self {
+    pub(crate) fn new(stats: Arc<crate::telemetry::Stats>, udp: bool) -> Self {
         Self { stats, udp }
     }
 }
@@ -87,15 +60,6 @@ impl FlowGuard {
 impl Drop for FlowGuard {
     fn drop(&mut self) {
         self.stats.remove_flow(self.udp);
-    }
-}
-
-impl std::error::Error for OpenFlowError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(error) | Self::Protocol(error) => Some(error.as_ref()),
-            _ => None,
-        }
     }
 }
 

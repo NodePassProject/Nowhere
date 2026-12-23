@@ -1,7 +1,7 @@
 // Copyright (C) 2026 NodePassProject <https://github.com/NodePassProject>
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Relay buffer release before blocked half-close and task cancellation.
+//! SOCKS reply mapping and relay lifetimes during half-close and cancellation.
 
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -14,6 +14,30 @@ use crate::common::Logger;
 use crate::vector::VectorRuntime;
 
 use super::*;
+
+#[test]
+fn flow_failures_preserve_socks_reply_codes() {
+    for (result, reply) in [
+        (SetupResult::InvalidRequest, REPLY_CONNECTION_NOT_ALLOWED),
+        (SetupResult::FlowLimit, REPLY_CONNECTION_NOT_ALLOWED),
+        (SetupResult::DialFailed, REPLY_HOST_UNREACHABLE),
+        (SetupResult::InternalError, REPLY_GENERAL_FAILURE),
+    ] {
+        assert_eq!(socks_reply(&OpenFlowError::Setup(result)), reply);
+    }
+    assert_eq!(
+        socks_reply(&OpenFlowError::Cancelled),
+        REPLY_GENERAL_FAILURE
+    );
+    assert_eq!(
+        socks_reply(&OpenFlowError::Transport(anyhow::anyhow!("transport"))),
+        REPLY_NETWORK_UNREACHABLE
+    );
+    assert_eq!(
+        socks_reply(&OpenFlowError::Protocol(anyhow::anyhow!("protocol"))),
+        REPLY_GENERAL_FAILURE
+    );
+}
 
 struct BlockedShutdown {
     entered: Arc<AtomicBool>,

@@ -13,12 +13,11 @@ use anyhow::{Context, Result, bail};
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::{TcpStream, UdpSocket, lookup_host};
 
-use crate::common::DialPolicy;
+use crate::common::{DialPolicy, get_udp_buffer};
 use crate::protocol::{
     TARGET_MAX_ENCODED_LEN, Target, TargetRef, UDP_PACKET_MAX, decode_target_ref,
     encode_target_into,
 };
-use crate::transport::get_udp_buffer;
 
 use super::protocol::{unwrap_socks_datagram, wrap_socks_datagram};
 

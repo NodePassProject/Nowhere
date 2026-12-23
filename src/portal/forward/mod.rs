@@ -12,10 +12,11 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
+use crate::common::{Buffers, RateLimiter};
 use crate::common::{Logger, OutboundDialer};
 use crate::portal::egress::EgressRegistry;
 use crate::protocol::{FlowKind, SetupResult};
-use crate::transport::{Buffers, RateLimiter, Stats};
+use crate::telemetry::Stats;
 
 use self::incoming::IncomingRequest;
 
@@ -98,7 +99,7 @@ impl Forwarder {
             failed => {
                 let _ = incoming.result(SetupResult::InvalidRequest).await;
                 match failed {
-                    Ok(Err(error)) if !crate::common::is_normal_close(&error) => self
+                    Ok(Err(error)) if !crate::flow::is_normal_close(&error) => self
                         .logger
                         .error(format_args!("flow request failed: {error:#}")),
                     Err(error) => self
@@ -121,7 +122,7 @@ impl Forwarder {
         };
 
         if let Err(error) = result
-            && !crate::common::is_normal_close(&error)
+            && !crate::flow::is_normal_close(&error)
         {
             self.logger
                 .error(format_args!("flow forwarding failed: {error:#}"));

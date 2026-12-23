@@ -6,8 +6,8 @@
 use anyhow::{Context, Result, bail};
 use tokio::io::AsyncReadExt;
 
+use crate::common::reserve_bounded;
 use crate::protocol::UDP_PACKET_MAX;
-use crate::transport::reserve_bounded;
 
 use super::BoxReader;
 

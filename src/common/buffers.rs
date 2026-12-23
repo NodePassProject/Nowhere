@@ -118,5 +118,5 @@ impl Drop for BufferLease {
 }
 
 #[cfg(test)]
-#[path = "../tests/transport/buffers.rs"]
+#[path = "../tests/common/buffers.rs"]
 mod tests;

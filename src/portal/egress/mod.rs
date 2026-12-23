@@ -15,7 +15,8 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::OwnedSemaphorePermit;
 
 use crate::protocol::{Carrier, FlowRequest, SetupResult, Target};
-use crate::transport::{MorphTcpStream, QuicConnection, Stats};
+use crate::telemetry::Stats;
+use crate::transport::{MorphTcpStream, QuicConnection};
 use crate::vector::{BoxReader, BoxWriter, TcpTunnel, TcpTunnelGuard, UdpTunnel};
 
 use self::registry::Selected;
@@ -171,7 +172,7 @@ async fn ready(recv: &mut quinn::RecvStream) -> Result<()> {
     .await
     .context("Egress setup timeout")??;
     if result != SetupResult::Ready {
-        return Err(crate::vector::OpenFlowError::Setup(result).into());
+        return Err(crate::flow::OpenFlowError::Setup(result).into());
     }
     Ok(())
 }

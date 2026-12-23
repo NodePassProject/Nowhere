@@ -45,5 +45,5 @@ impl Stats {
 }
 
 #[cfg(test)]
-#[path = "../tests/transport/stats.rs"]
+#[path = "../tests/telemetry/stats.rs"]
 mod tests;

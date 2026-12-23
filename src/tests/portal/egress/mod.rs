@@ -118,7 +118,7 @@ async fn configured_udp_budget_child() {
         config,
         &credentials,
         if role == "vector" { 8 } else { 8192 },
-        Arc::new(crate::transport::Stats::default()),
+        Arc::new(crate::telemetry::Stats::default()),
         true,
         CancellationToken::new(),
     )

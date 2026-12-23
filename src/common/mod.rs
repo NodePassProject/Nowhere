@@ -3,6 +3,7 @@
 
 //! Shared configuration, logging, networking, and TLS utilities.
 
+mod buffers;
 mod config;
 mod datagram;
 mod dial;
@@ -10,9 +11,11 @@ mod endpoint;
 mod lifecycle;
 mod logger;
 mod network;
+mod rate;
 mod socks;
 mod tls;
 
+pub(crate) use buffers::{Buffers, get_udp_buffer, reserve_bounded};
 pub(crate) use config::{
     EGRESS_TLS_IDLE_TTL, decode_query_component, env_value, first_raw_query_value, parse_rate,
     query_first_with_unlisted, read_duration, read_handshake_timeout, read_quic_udp_queue_bytes,
@@ -32,9 +35,9 @@ pub(crate) use lifecycle::ShutdownSignals;
 pub use logger::Logger;
 pub use network::bind_udp_addrs;
 pub(crate) use network::{
-    configure_tcp_listener, dial_tcp_with_policy, filter_addrs_for_family, is_normal_close,
-    resolve_bind_addrs,
+    configure_tcp_listener, dial_tcp_with_policy, filter_addrs_for_family, resolve_bind_addrs,
 };
+pub(crate) use rate::RateLimiter;
 pub(crate) use socks::{
     COMMAND_BIND, COMMAND_CONNECT, COMMAND_UDP_ASSOCIATE, OutboundDialer, OutboundUdpSocket,
     REPLY_ADDRESS_NOT_SUPPORTED, REPLY_COMMAND_NOT_SUPPORTED, REPLY_CONNECTION_NOT_ALLOWED,

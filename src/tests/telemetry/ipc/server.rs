@@ -25,12 +25,12 @@ impl TelemetryServer {
 }
 
 fn start_service() -> (
-    Arc<crate::transport::Stats>,
+    Arc<crate::telemetry::Stats>,
     DiscoveredInstance,
     CancellationToken,
     tokio::task::JoinHandle<()>,
 ) {
-    let stats = Arc::new(crate::transport::Stats::default());
+    let stats = Arc::new(crate::telemetry::Stats::default());
     let server =
         TelemetryServer::bind(InstanceRole::Portal, "127.0.0.1:2000", stats.clone()).unwrap();
     let descriptor = &server.descriptor;

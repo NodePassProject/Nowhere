@@ -15,12 +15,11 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::common::{
-    BudgetedDatagram, REPLY_CONNECTION_NOT_ALLOWED, REPLY_SUCCEEDED, SocksAddress,
+    BudgetedDatagram, REPLY_CONNECTION_NOT_ALLOWED, REPLY_SUCCEEDED, SocksAddress, get_udp_buffer,
     reserve_udp_budget, udp_idle_timeout, udp_packet_error, unwrap_socks_datagram,
     wrap_socks_datagram, write_reply,
 };
 use crate::protocol::UDP_HEADER_LEN;
-use crate::transport::get_udp_buffer;
 use crate::vector::VectorInner;
 use crate::vector::config::CarrierMode;
 use crate::vector::udp_flow::{ReceivedUdpPacket, UdpTunnel, open_udp};
@@ -73,7 +72,7 @@ pub(super) async fn run_udp_association(
                 Ok(tunnel) => tunnel,
                 Err(error) => {
                     let error = anyhow::Error::new(error);
-                    if !crate::common::is_normal_close(&error) {
+                    if !crate::flow::is_normal_close(&error) {
                         vector
                             .logger
                             .error(format_args!("udp setup failed: {error:#}"));
@@ -84,7 +83,7 @@ pub(super) async fn run_udp_association(
             let result = relay_udp(&vector, &udp, source, &mut tunnel, first).await;
             tunnel.close().await;
             if let Err(error) = result
-                && !crate::common::is_normal_close(&error)
+                && !crate::flow::is_normal_close(&error)
             {
                 vector
                     .logger

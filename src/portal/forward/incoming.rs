@@ -10,7 +10,8 @@ use anyhow::{Context, Result};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 use crate::protocol::{FlowKind, SetupResult, Target};
-use crate::transport::{QuicConnection, Stats};
+use crate::telemetry::Stats;
+use crate::transport::QuicConnection;
 use crate::vector::{BoxReader, BoxWriter, TcpTunnelGuard, UdpTunnel};
 
 pub(crate) enum Incoming {

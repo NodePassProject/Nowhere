@@ -7,10 +7,12 @@ mod ipc;
 mod local;
 mod privacy;
 mod process;
+mod stats;
 mod wire;
 
 pub(crate) use ipc::{DiscoveredInstance, TelemetryClient, TelemetryServer, discover_instances};
 pub(crate) use privacy::endpoint as display_endpoint;
+pub(crate) use stats::Stats;
 pub(crate) use wire::{
     Hello, InstanceRole, MAX_FRAME_SIZE, ServerMessage, TELEMETRY_PROTOCOL, TelemetrySnapshot,
 };

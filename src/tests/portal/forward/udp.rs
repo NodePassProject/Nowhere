@@ -71,7 +71,7 @@ async fn pending_udp_route_survives_flow_id_exhaustion_after_ready() {
     .unwrap();
 }
 
-fn stream_tunnel(stream: DuplexStream, stats: Arc<crate::transport::Stats>) -> UdpTunnel {
+fn stream_tunnel(stream: DuplexStream, stats: Arc<crate::telemetry::Stats>) -> UdpTunnel {
     let (reader, writer) = tokio::io::split(stream);
     UdpTunnel::stream(
         Box::pin(reader),

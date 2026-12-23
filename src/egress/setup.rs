@@ -10,10 +10,12 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
+use crate::common::{Buffers, RateLimiter};
 use crate::common::{DialPolicy, Logger, OutboundDialer, parse_rate, query_first};
 use crate::portal::forward::{Forwarder, Outlet};
 use crate::protocol::Credentials;
-use crate::transport::{Buffers, MorphKeys, RateLimiter, Stats};
+use crate::telemetry::Stats;
+use crate::transport::MorphKeys;
 use crate::vector::{PortalClientConfig, tls::ClientTls};
 
 use super::Egress;

@@ -15,7 +15,7 @@ use tokio::time::timeout;
 
 use crate::protocol::Target;
 use crate::protocol::test_support::{addressed_datagram, read_udp_packet};
-use crate::transport::Stats;
+use crate::telemetry::Stats;
 
 use super::*;
 
@@ -121,7 +121,7 @@ async fn owned_quic_receive_does_not_allocate_stream_storage() {
         .unwrap();
     let mut receiver = UdpTunnelReceiver {
         transport: UdpReceiveTransport::Quic(datagrams),
-        stats: Arc::new(crate::transport::Stats::default()),
+        stats: Arc::new(crate::telemetry::Stats::default()),
         account: true,
         cancel: tokio_util::sync::CancellationToken::new(),
     };

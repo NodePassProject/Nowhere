@@ -143,7 +143,7 @@ impl Harness {
             config,
             &creds,
             self.inner.runtime.udp_queue_bytes,
-            Arc::new(crate::transport::Stats::default()),
+            Arc::new(crate::telemetry::Stats::default()),
             true,
             CancellationToken::new(),
         )

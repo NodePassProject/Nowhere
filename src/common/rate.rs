@@ -58,5 +58,5 @@ impl RateLimiter {
 }
 
 #[cfg(test)]
-#[path = "../tests/transport/rate.rs"]
+#[path = "../tests/common/rate.rs"]
 mod tests;

@@ -22,7 +22,8 @@ use crate::protocol::{
     AuthTransport, ConnectionRole, FlowKind, FlowRequest, SetupResult, Target, read_auth_frame,
     read_flow_start, read_request, write_setup_result,
 };
-use crate::transport::{MorphTcpStream, Stats};
+use crate::telemetry::Stats;
+use crate::transport::MorphTcpStream;
 use crate::vector::{BoxReader, BoxWriter, OpenFlowError, PortalClientConfig, TcpTunnelGuard};
 
 use super::*;

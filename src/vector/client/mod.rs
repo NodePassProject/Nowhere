@@ -21,7 +21,8 @@ use crate::protocol::{
     AuthTransport, Credentials, FlowRequest, SetupResult, Target, encode_auth_frame,
     encode_flow_request_into,
 };
-use crate::transport::{QuicConnection, Stats};
+use crate::telemetry::Stats;
+use crate::transport::QuicConnection;
 
 use self::ember::Ember;
 use super::config::CarrierMode;

@@ -10,7 +10,7 @@ async fn status_reads_local_statistics_and_redacts_endpoint_credentials() {
     let server = crate::telemetry::TelemetryServer::bind(
         InstanceRole::Portal,
         "secret@localhost:2000",
-        Arc::new(crate::transport::Stats::default()),
+        Arc::new(crate::telemetry::Stats::default()),
     )
     .unwrap();
     let discovered = server.discovered();
