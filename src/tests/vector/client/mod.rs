@@ -12,6 +12,7 @@ use tokio::time::timeout;
 
 use crate::common::Logger;
 use crate::protocol::AUTH_EXPORTER_LABEL as EXPORTER_LABEL;
+use crate::protocol::test_support::{addressed_datagram, encode_udp_data};
 use crate::protocol::{
     ConnectionRole, FlowKind, read_auth_frame, read_request, write_setup_result,
 };
@@ -22,6 +23,18 @@ impl PortalClient {
     async fn cached_quic(&self) -> Arc<QuicConnection> {
         self.quic.lock().await.upgrade().unwrap().q.clone()
     }
+}
+
+async fn check_udp_exchange(peer: &quinn::Connection, flow: &mut UdpTunnel, id: u32) {
+    let target = Target::Ip("127.0.0.1:53".parse().unwrap());
+    let body = addressed_datagram(&target, b"still active");
+    assert!(flow.send(&body).await.unwrap());
+    let frame = peer.read_datagram().await.unwrap();
+    assert_eq!(frame, encode_udp_data(id, &body).unwrap());
+    peer.send_datagram(frame).unwrap();
+    let mut buffer = Vec::new();
+    let reply = flow.recv_into(&mut buffer).await.unwrap().unwrap();
+    assert_eq!(reply.payload(&buffer), body);
 }
 
 fn quic_fixture() -> (quinn::Endpoint, Arc<PortalClient>) {

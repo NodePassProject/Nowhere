@@ -3,6 +3,10 @@
 
 //! Portal flow connection regression tests.
 
+use crate::common::{
+    COMMAND_CONNECT, REPLY_SUCCEEDED, SocksAddress, authenticate, read_request, write_reply,
+};
+
 use super::*;
 
 #[tokio::test]
@@ -146,4 +150,86 @@ async fn ipv6_target_and_source_bind_failures_have_no_fallback() {
         .await;
     h.close().await;
     echo.abort();
+}
+
+#[tokio::test]
+async fn vector_stream_credit_expands_after_auth_before_first_request() {
+    let h = Harness::new("direct", false).await;
+    let (endpoint, q) = connect(&h).await;
+    let (mut first, _recv) = q.open_bi().await.unwrap();
+    let tag = tag(&q, false);
+    first.write_all(&tag[..15]).await.unwrap();
+    let mut next = std::pin::pin!(q.open_bi());
+    std::future::poll_fn(|cx| {
+        assert!(next.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    first.write_all(&tag[15..]).await.unwrap();
+    let mut streams = Vec::new();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        streams.push(next.await.unwrap());
+        for _ in 2..1024 {
+            streams.push(q.open_bi().await.unwrap());
+        }
+    })
+    .await
+    .unwrap();
+    std::future::poll_fn(|cx| {
+        assert!(std::pin::pin!(q.open_bi()).poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    q.close(0u32.into(), b"test");
+    endpoint.wait_idle().await;
+    h.close().await;
+}
+
+#[tokio::test]
+async fn vector_second_flow_is_ready_while_portal_is_dialing_the_first() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let h = Harness::new(&format!("a%3Ab:p%40ss@{address}"), false).await;
+    let client = h.client("udp", false);
+    let target = Target::Ip(address);
+    let accept = async || {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        authenticate(&mut socket, Some(("a:b", "p@ss")))
+            .await
+            .unwrap();
+        let request = read_request(&mut socket).await.unwrap();
+        assert_eq!(request.command, COMMAND_CONNECT);
+        assert_eq!(request.address, SocksAddress::Ip(address));
+        socket
+    };
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let mut first = std::pin::pin!(client.open_tcp(&target));
+        let mut slow = tokio::select! {
+            _ = &mut first => panic!("first setup ended before CONNECT"),
+            socket = accept() => socket,
+        };
+        let bound = SocksAddress::Ip(address);
+        let (second, _fast) = tokio::join!(client.open_tcp(&target), async {
+            let mut fast = accept().await;
+            write_reply(&mut fast, REPLY_SUCCEEDED, &bound)
+                .await
+                .unwrap();
+            fast
+        });
+        let second = second.unwrap();
+        write_reply(&mut slow, REPLY_SUCCEEDED, &bound)
+            .await
+            .unwrap();
+        let first = first.await.unwrap();
+        assert_eq!(
+            first.connection().as_ref().unwrap().stable_id(),
+            second.connection().as_ref().unwrap().stable_id()
+        );
+    })
+    .await
+    .unwrap();
+    client
+        .close(tokio::time::Instant::now() + Duration::from_secs(1))
+        .await;
+    h.close().await;
 }

@@ -3,6 +3,7 @@
 
 //! Portal auth connection regression tests.
 
+use crate::flow::OpenFlowError;
 use crate::protocol::test_support::encode_target;
 
 use super::*;
@@ -187,4 +188,40 @@ async fn tls_replay(morph: bool) {
     drop(fresh);
     h.close().await;
     echo.abort();
+}
+
+#[tokio::test]
+async fn vector_with_wrong_credentials_fails_quic_setup_without_dialing() {
+    let h = Harness::new("direct", false).await;
+    let mut url = h.url("vector", "udp", false);
+    url.set_username("fedcba9876543210fedcba9876543210")
+        .unwrap();
+    let (config, credentials) = crate::vector::config::parse_probe_url(&url).unwrap();
+    let client = PortalClient::new(
+        config,
+        &credentials,
+        h.inner.runtime.udp_queue_bytes,
+        Arc::new(crate::telemetry::Stats::default()),
+        true,
+        CancellationToken::new(),
+    )
+    .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = Target::Ip(listener.local_addr().unwrap());
+    let pending =
+        async { tokio::join!(biased; client.open_tcp(&target), client.open_tcp(&target)) };
+    tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::select! {
+            biased;
+            _ = listener.accept() => panic!("unauthenticated dial"),
+            (first, second) = pending => {
+                assert!(matches!(first, Err(OpenFlowError::Protocol(_))));
+                assert!(matches!(second, Err(OpenFlowError::Transport(_))));
+            }
+        }
+    })
+    .await
+    .unwrap();
+    client.close(tokio::time::Instant::now()).await;
+    h.close().await;
 }

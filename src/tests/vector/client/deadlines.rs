@@ -136,6 +136,42 @@ async fn first_quic_timeout_releases_connection_cache_lock_and_udp_route() {
 }
 
 #[tokio::test]
+async fn first_udp_timeout_preserves_the_later_flow_that_confirmed_the_session() {
+    timeout(Duration::from_secs(3), async {
+        let (endpoint, mut client) = quic_fixture();
+        Arc::get_mut(&mut client).unwrap().flow_setup_timeout = Duration::from_millis(600);
+        let opening = client.clone();
+        let first = tokio::spawn(async move { opening.open_quic_flow(FlowRequest::Udp).await });
+        let peer = endpoint.accept().await.unwrap().await.unwrap();
+        let _streams = read_first_request(&peer, &client.credentials).await;
+        let (second, _control) = tokio::join!(open_udp(client.clone()), async {
+            let (mut send, mut recv) = peer.accept_bi().await.unwrap();
+            assert_eq!(
+                crate::protocol::read_flow_start(&mut recv).await.unwrap(),
+                Some(FlowKind::Udp)
+            );
+            write_setup_result(&mut send, SetupResult::Ready)
+                .await
+                .unwrap();
+            (send, recv)
+        });
+        let mut active = second.unwrap();
+        assert!(!first.is_finished());
+        assert_elapsed(first.await.unwrap().err().unwrap());
+        let q = client.cached_quic().await;
+        drop(
+            q.register(1)
+                .expect("timed-out first setup retained its UDP route"),
+        );
+        check_udp_exchange(&peer, &mut active, 2).await;
+        client.close(Instant::now()).await;
+        peer.closed().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn quic_lock_wait_and_reused_ready_share_one_budget_without_closing_active_flows() {
     let (endpoint, mut client) = quic_fixture();
     Arc::get_mut(&mut client).unwrap().flow_setup_timeout = Duration::from_millis(600);

@@ -256,3 +256,142 @@ async fn server_initiated_stream_still_closes_vector_after_authentication() {
     client.close(Instant::now() + Duration::from_secs(2)).await;
     endpoint.wait_idle().await;
 }
+
+#[tokio::test]
+async fn cancelling_cold_udp_setups_respects_other_waiters_and_confirmation() {
+    for stage in ["credit", "result", "confirmed", "all", "auth failure"] {
+        timeout(std::time::Duration::from_secs(3), async {
+            let (endpoint, client) = quic_fixture_with_transport(|transport| {
+                transport.max_concurrent_bidi_streams(1u32.into());
+            });
+            let mut first = Box::pin(client.open_quic_flow(FlowRequest::Udp));
+            let (peer, _streams) = tokio::select! {
+                _ = &mut first => panic!("first setup completed before response"),
+                accepted = async {
+                    let peer = endpoint.accept().await.unwrap().await.unwrap();
+                    let streams = read_first_request(&peer, &client.credentials).await;
+                    (peer, streams)
+                } => accepted,
+            };
+            let session = client.quic.try_lock().unwrap().clone();
+            let q = client.cached_quic().await;
+            let mut second = Box::pin(open_udp(client.clone()));
+            std::future::poll_fn(|cx| {
+                assert!(second.as_mut().poll(cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+            assert_eq!(session.strong_count(), 2);
+            if stage == "auth failure" {
+                peer.close(0u32.into(), b"authentication failed");
+                let (a, b) = tokio::join!(first, second);
+                assert!(matches!(a, Err(OpenFlowError::Protocol(_))));
+                assert!(matches!(b, Err(OpenFlowError::Transport(_))));
+                assert!(session.upgrade().is_none());
+                assert!(q.cancel.is_cancelled());
+                std::future::poll_fn(|cx| {
+                    assert!(std::pin::pin!(endpoint.accept()).poll(cx).is_pending());
+                    std::task::Poll::Ready(())
+                })
+                .await;
+                return;
+            }
+            let mut first = Some(first);
+            if stage == "credit" {
+                drop(first.take());
+            }
+            peer.set_max_concurrent_bi_streams(1024u32.into());
+            let (mut send, mut recv) = tokio::select! {
+                _ = &mut second => panic!("second setup ended before response"),
+                streams = peer.accept_bi() => streams.unwrap(),
+            };
+            assert_eq!(u64::from(recv.id()), 4);
+            assert_eq!(
+                crate::protocol::read_flow_start(&mut recv).await.unwrap(),
+                Some(FlowKind::Udp)
+            );
+            if stage != "confirmed" {
+                drop(first.take());
+            }
+            if stage == "all" {
+                drop(second);
+                assert!(session.upgrade().is_none());
+                assert!(q.cancel.is_cancelled());
+            } else {
+                write_setup_result(&mut send, SetupResult::Ready)
+                    .await
+                    .unwrap();
+                let mut active = second.await.unwrap();
+                drop(first);
+                drop(q.register(1).expect("cancelled first route retained"));
+                assert_eq!(session.strong_count(), 1);
+                assert!(session.upgrade().unwrap().confirmed.is_completed());
+                assert!(Arc::ptr_eq(&client.cached_quic().await, &q));
+                check_udp_exchange(&peer, &mut active, 2).await;
+                drop(active);
+                drop(q.register(2).expect("completed second route retained"));
+                client.close(Instant::now()).await;
+            }
+            peer.closed().await;
+        })
+        .await
+        .unwrap_or_else(|_| panic!("stalled at {stage}"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_cold_results_confirm_once_and_only_valid_results_retain_the_session() {
+    timeout(std::time::Duration::from_secs(4), async {
+        for reject_first in [false, true] {
+            let (endpoint, client) = quic_fixture();
+            let open = || {
+                let client = client.clone();
+                tokio::spawn(async move { client.open_quic_flow(FlowRequest::Udp).await })
+            };
+            let first = open();
+            let peer = endpoint.accept().await.unwrap().await.unwrap();
+            let (mut send, _recv, _) = read_first_request(&peer, &client.credentials).await;
+            let cache = client.quic.lock().await.clone();
+            let invalid = open();
+            let (mut bad, _request) = peer.accept_bi().await.unwrap();
+            bad.write_all(&[255]).await.unwrap();
+            assert!(matches!(
+                invalid.await.unwrap(),
+                Err(OpenFlowError::Protocol(_))
+            ));
+            assert!(!cache.upgrade().unwrap().confirmed.is_completed());
+            assert_eq!(peer.stats().frame_rx.max_data, 0);
+            if reject_first {
+                let rejected = open();
+                let (mut refusal, _request) = peer.accept_bi().await.unwrap();
+                write_setup_result(&mut refusal, SetupResult::FlowLimit)
+                    .await
+                    .unwrap();
+                assert!(matches!(
+                    rejected.await.unwrap(),
+                    Err(OpenFlowError::Setup(SetupResult::FlowLimit))
+                ));
+                assert!(cache.upgrade().unwrap().confirmed.is_completed());
+            }
+            let other = open();
+            let (mut reply, _request) = peer.accept_bi().await.unwrap();
+            let (a, b) = tokio::join!(
+                write_setup_result(&mut send, SetupResult::Ready),
+                write_setup_result(&mut reply, SetupResult::Ready)
+            );
+            a.unwrap();
+            b.unwrap();
+            drop(first.await.unwrap().unwrap());
+            drop(other.await.unwrap().unwrap());
+            assert!(cache.upgrade().unwrap().confirmed.is_completed());
+            assert_eq!(cache.strong_count(), 1);
+            while peer.stats().frame_rx.max_data == 0 {
+                tokio::task::yield_now().await;
+            }
+            client.close(Instant::now()).await;
+            peer.closed().await;
+        }
+    })
+    .await
+    .unwrap();
+}
