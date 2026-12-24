@@ -249,9 +249,11 @@ and close or reconnect. FIN, RESET, STOP_SENDING, idle timeout and connection lo
 reclaim UDP routes independently of CLOSE DATAGRAM delivery.
 
 Vector connection acquisition, request writing and READY reading share one
-Flow setup deadline. Timeout drops pending streams and UDP routes. Vector closes
-a temporary first-Flow QUIC connection and preserves unrelated Flows on a reused
-connection.
+Flow setup deadline. Timeout drops pending streams and UDP routes. Vector shares a
+QUIC connection after writing the first AuthFrame and request. Each Flow waits
+for its own SetupResult. The first valid result, including a rejection, confirms
+the connection for reuse. Until then, cancelling or timing out the last pending
+setup closes the connection.
 
 Egress target access requires its authenticated registration and a Portal
 Request. Each claimed Flow is tied to its selected Egress connection. See

@@ -3,7 +3,7 @@
 
 //! Authenticated QUIC connection setup, first flows, and connection reuse.
 
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 
 use anyhow::anyhow;
 use tokio::time::{Instant, timeout, timeout_at};
@@ -14,14 +14,37 @@ use crate::protocol::{
 };
 use crate::transport::{QuicConnection, connect_quic};
 
-use super::{OpenFlowError, PortalClient, QuicFlow};
+use super::{OpenFlowError, PortalClient, QuicFlow, QuicSession};
 
-struct ConnectionAttempt(Option<Arc<QuicConnection>>);
+impl QuicSession {
+    fn reusable(&self) -> bool {
+        self.q.connection.close_reason().is_none()
+            && !self.q.cancel.is_cancelled()
+            && !self.q.draining.is_cancelled()
+    }
 
-impl Drop for ConnectionAttempt {
+    fn confirm(self: &Arc<Self>) {
+        self.confirmed.call_once(|| {
+            self.q
+                .connection
+                .set_receive_window(self.receive_window.into());
+            let monitor = self.clone();
+            tokio::spawn(async move {
+                if monitor.q.connection.accept_bi().await.is_ok() {
+                    monitor
+                        .q
+                        .connection
+                        .close(1u32.into(), b"role direction violation");
+                }
+            });
+        });
+    }
+}
+
+impl Drop for QuicSession {
     fn drop(&mut self) {
-        if let Some(q) = &self.0 {
-            q.close();
+        if !self.confirmed.is_completed() {
+            self.q.close();
         }
     }
 }
@@ -41,24 +64,9 @@ impl PortalClient {
         }
     }
 
-    async fn open_quic_flow_inner(
+    pub(super) async fn connect_quic_session(
         &self,
-        request: FlowRequest<'_>,
-    ) -> std::result::Result<QuicFlow, OpenFlowError> {
-        let mut state = self.quic.lock().await;
-        if let Some(q) = state
-            .as_ref()
-            .filter(|(_, q)| {
-                q.connection.close_reason().is_none()
-                    && !q.cancel.is_cancelled()
-                    && !q.draining.is_cancelled()
-            })
-            .map(|(_, q)| q.clone())
-        {
-            drop(state);
-            let (flow, result) = self.start_quic_flow(&q, request, None).await?;
-            return ready_quic_flow(flow, result);
-        }
+    ) -> Result<(Arc<QuicSession>, [u8; 16]), OpenFlowError> {
         let (endpoint, connection) = connect_quic(&self.config, &self.tls)
             .await
             .map_err(OpenFlowError::Transport)?;
@@ -67,32 +75,30 @@ impl PortalClient {
             .export_keying_material(&mut exporter, EXPORTER_LABEL, b"")
             .map_err(|e| OpenFlowError::Transport(anyhow!("exporter failed: {e:?}")))?;
         let auth = encode_auth_frame(self.credentials.vector_key, AuthTransport::Quic, &exporter);
-        let q = QuicConnection::new(connection, false, self.udp_queue_bytes);
-        let mut attempt = ConnectionAttempt(Some(q.clone()));
-        let (flow, result) = self.start_quic_flow(&q, request, Some(auth)).await?;
         let limits =
             crate::transport::transport_flow_control().map_err(OpenFlowError::Transport)?;
-        q.connection
-            .set_receive_window(limits.connection_receive_window.into());
-        let monitor = q.clone();
-        tokio::spawn(async move {
-            if monitor.connection.accept_bi().await.is_ok() {
-                monitor
-                    .connection
-                    .close(1u32.into(), b"role direction violation");
-            }
+        let session = Arc::new(QuicSession {
+            endpoint,
+            q: QuicConnection::new(connection, false, self.udp_queue_bytes),
+            receive_window: limits.connection_receive_window,
+            confirmed: Once::new(),
         });
-        *state = Some((endpoint, q));
-        attempt.0 = None;
-        ready_quic_flow(flow, result)
+        Ok((session, auth))
     }
 
-    async fn start_quic_flow(
+    async fn open_quic_flow_inner(
         &self,
-        q: &Arc<QuicConnection>,
         request: FlowRequest<'_>,
-        auth: Option<[u8; 16]>,
-    ) -> std::result::Result<(QuicFlow, SetupResult), OpenFlowError> {
+    ) -> std::result::Result<QuicFlow, OpenFlowError> {
+        let state = self.quic.lock().await;
+        let (session, first) = if let Some(session) = state.upgrade().filter(|s| s.reusable()) {
+            drop(state);
+            (session, None)
+        } else {
+            let (session, auth) = self.connect_quic_session().await?;
+            (session, Some((state, auth)))
+        };
+        let q = &session.q;
         let (mut send, mut recv) = timeout(self.config.handshake_timeout, q.connection.open_bi())
             .await
             .map_err(|e| OpenFlowError::Transport(e.into()))?
@@ -106,8 +112,8 @@ impl PortalClient {
             None
         };
         let mut bytes = [0; crate::protocol::TARGET_MAX_ENCODED_LEN + 17];
-        let prefix = if let Some(auth) = auth {
-            bytes[..16].copy_from_slice(&auth);
+        let prefix = if let Some((_, auth)) = &first {
+            bytes[..16].copy_from_slice(auth);
             16
         } else {
             0
@@ -117,28 +123,21 @@ impl PortalClient {
         send.write_all(&bytes[..prefix + size])
             .await
             .map_err(|e| OpenFlowError::Transport(e.into()))?;
+        if let Some((mut state, _)) = first {
+            *state = Arc::downgrade(&session);
+        }
         let result = crate::protocol::read_setup_result(&mut recv)
             .await
             .map_err(OpenFlowError::Protocol)?;
-        Ok((
-            QuicFlow {
-                send,
-                recv,
-                udp,
-                connection: q.connection.clone(),
-            },
-            result,
-        ))
-    }
-}
-
-fn ready_quic_flow(
-    flow: QuicFlow,
-    result: SetupResult,
-) -> std::result::Result<QuicFlow, OpenFlowError> {
-    if result == SetupResult::Ready {
-        Ok(flow)
-    } else {
-        Err(OpenFlowError::Setup(result))
+        session.confirm();
+        if result != SetupResult::Ready {
+            return Err(OpenFlowError::Setup(result));
+        }
+        Ok(QuicFlow {
+            send,
+            recv,
+            udp,
+            connection: q.connection.clone(),
+        })
     }
 }

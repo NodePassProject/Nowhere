@@ -18,6 +18,12 @@ use crate::protocol::{
 
 use super::*;
 
+impl PortalClient {
+    async fn cached_quic(&self) -> Arc<QuicConnection> {
+        self.quic.lock().await.upgrade().unwrap().q.clone()
+    }
+}
+
 fn quic_fixture() -> (quinn::Endpoint, Arc<PortalClient>) {
     quic_fixture_with_transport(|_| {})
 }
@@ -104,7 +110,7 @@ async fn close_deadline_bounds_a_suspended_first_flow() {
     })
     .await
     .unwrap();
-    assert!(client.quic.try_lock().is_err());
+    assert!(client.quic.try_lock().unwrap().upgrade().is_some());
     timeout(
         std::time::Duration::from_secs(1),
         client.close(Instant::now() + std::time::Duration::from_millis(20)),
@@ -112,11 +118,11 @@ async fn close_deadline_bounds_a_suspended_first_flow() {
     .await
     .expect("close ignored its deadline while setup was suspended");
     assert!(client.shutdown.is_cancelled());
-    assert!(matches!(pending.await, Err(OpenFlowError::Cancelled)));
-    assert!(client.quic.lock().await.is_none());
+    assert!(client.quic.lock().await.upgrade().is_none());
     timeout(std::time::Duration::from_secs(1), connection.0.closed())
         .await
-        .unwrap();
+        .expect("shutdown depended on polling the suspended setup");
+    assert!(matches!(pending.await, Err(OpenFlowError::Cancelled)));
     endpoint.close(0u32.into(), b"done");
 }
 
@@ -147,7 +153,7 @@ async fn cancelling_the_first_udp_setup_closes_the_temporary_connection() {
     timeout(std::time::Duration::from_secs(1), connection.closed())
         .await
         .unwrap();
-    assert!(client.quic.lock().await.is_none());
+    assert!(client.quic.lock().await.upgrade().is_none());
     assert_eq!(client.stats.udp_active.load(Ordering::Relaxed), 0);
     endpoint.close(0u32.into(), b"done");
 }
@@ -192,7 +198,7 @@ async fn cancelling_a_reused_udp_setup_releases_its_route_and_preserves_the_conn
                 .await
                 .unwrap(),
         );
-        let cached = client.quic.lock().await.as_ref().unwrap().1.clone();
+        let cached = client.cached_quic().await;
         {
             let pending = client.open_quic_flow(FlowRequest::Udp);
             tokio::pin!(pending);
@@ -207,10 +213,7 @@ async fn cancelling_a_reused_udp_setup_releases_its_route_and_preserves_the_conn
                 .expect("cancelled setup retained its UDP route"),
         );
         drop(client.open_quic_flow(FlowRequest::Udp).await.unwrap());
-        assert!(Arc::ptr_eq(
-            &client.quic.lock().await.as_ref().unwrap().1,
-            &cached
-        ));
+        assert!(Arc::ptr_eq(&client.cached_quic().await, &cached));
         assert!(!cached.cancel.is_cancelled());
         client.close(Instant::now()).await;
         peer.await.unwrap();
@@ -258,5 +261,5 @@ async fn shutdown_cancels_an_in_progress_quic_handshake_and_releases_the_cache_l
         .unwrap()
         .unwrap();
     assert!(matches!(result, Err(OpenFlowError::Cancelled)));
-    assert!(client.quic.lock().await.is_none());
+    assert!(client.quic.lock().await.upgrade().is_none());
 }

@@ -7,7 +7,7 @@ mod ember;
 mod quic;
 
 use std::future::{Future, poll_fn};
-use std::sync::Arc;
+use std::sync::{Arc, Once, Weak};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -38,9 +38,16 @@ pub(crate) struct PortalClient {
     tls: ClientTls,
     flow_setup_timeout: Duration,
     udp_queue_bytes: usize,
-    quic: Mutex<Option<(quinn::Endpoint, Arc<QuicConnection>)>>,
+    quic: Mutex<Weak<QuicSession>>,
     ember: Option<Ember>,
     shutdown: CancellationToken,
+}
+
+struct QuicSession {
+    endpoint: quinn::Endpoint,
+    q: Arc<QuicConnection>,
+    receive_window: u32,
+    confirmed: Once,
 }
 
 struct QuicFlow {
@@ -72,7 +79,7 @@ impl PortalClient {
             tls,
             flow_setup_timeout: crate::common::flow_setup_timeout(),
             udp_queue_bytes,
-            quic: Mutex::new(None),
+            quic: Mutex::new(Weak::new()),
             ember: None,
             shutdown,
         }))
@@ -192,11 +199,11 @@ impl PortalClient {
         let Ok(mut state) = tokio::time::timeout_at(deadline, self.quic.lock()).await else {
             return;
         };
-        let cached = state.take();
+        let cached = std::mem::take(&mut *state).upgrade();
         drop(state);
-        if let Some((endpoint, q)) = cached {
-            q.close();
-            let _ = tokio::time::timeout_at(deadline, endpoint.wait_idle()).await;
+        if let Some(session) = cached {
+            session.q.close();
+            let _ = tokio::time::timeout_at(deadline, session.endpoint.wait_idle()).await;
         }
     }
 }

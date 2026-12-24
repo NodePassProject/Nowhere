@@ -42,7 +42,7 @@ async fn socks_half_close_allows_upload_until_quic_connection_closes() {
 
         send.finish().unwrap();
         assert_eq!(stream.read(&mut [0]).await.unwrap(), 0);
-        let q = vector.client.quic.lock().await.as_ref().unwrap().1.clone();
+        let q = vector.client.cached_quic().await;
         q.draining.cancel();
         stream.write_all(b"after").await.unwrap();
         let mut upload = [0; 5];
@@ -105,7 +105,7 @@ async fn rejected_udp_setup_releases_its_route_and_reuses_the_authenticated_conn
         client.open_quic_flow(FlowRequest::Udp).await,
         Err(OpenFlowError::Setup(SetupResult::FlowLimit))
     ));
-    let cached = client.quic.lock().await.as_ref().unwrap().1.clone();
+    let cached = client.cached_quic().await;
     drop(
         cached
             .register(1)
@@ -137,10 +137,7 @@ async fn rejected_udp_setup_releases_its_route_and_reuses_the_authenticated_conn
     .await
     .unwrap();
     assert_eq!(ids.len(), 4);
-    assert!(Arc::ptr_eq(
-        &client.quic.lock().await.as_ref().unwrap().1,
-        &cached
-    ));
+    assert!(Arc::ptr_eq(&client.cached_quic().await, &cached));
     client
         .close(Instant::now() + std::time::Duration::from_secs(1))
         .await;

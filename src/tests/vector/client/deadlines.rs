@@ -5,7 +5,7 @@
 
 use tokio::io::AsyncReadExt;
 
-use crate::transport::{MorphTcpStream, connect_quic};
+use crate::transport::MorphTcpStream;
 
 use super::*;
 
@@ -126,7 +126,7 @@ async fn first_quic_timeout_releases_connection_cache_lock_and_udp_route() {
                 .err()
                 .unwrap(),
         );
-        assert!(client.quic.try_lock().unwrap().is_none());
+        assert!(client.quic.try_lock().unwrap().upgrade().is_none());
         assert_eq!(client.stats.udp_active.load(Ordering::Relaxed), 0);
         timeout(Duration::from_secs(1), connection.closed())
             .await
@@ -175,7 +175,7 @@ async fn quic_lock_wait_and_reused_ready_share_one_budget_without_closing_active
         .await
         .unwrap();
     let state = client.quic.lock().await;
-    let cached = state.as_ref().unwrap().1.clone();
+    let cached = state.upgrade().unwrap().q.clone();
     let opening = client.clone();
     let task = tokio::spawn(async move { opening.open_quic_flow(FlowRequest::Udp).await });
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -194,10 +194,7 @@ async fn quic_lock_wait_and_reused_ready_share_one_budget_without_closing_active
             .expect("timed-out setup retained its UDP route"),
     );
     assert!(!cached.cancel.is_cancelled());
-    assert!(Arc::ptr_eq(
-        &client.quic.lock().await.as_ref().unwrap().1,
-        &cached
-    ));
+    assert!(Arc::ptr_eq(&client.cached_quic().await, &cached));
     let mut byte = [0];
     active.recv.read_exact(&mut byte).await.unwrap();
     assert_eq!(byte, [42]);
@@ -234,25 +231,22 @@ async fn quic_setup_bounds_blocked_stream_credit_and_request_writes() {
             });
             let prepared = if handshake_first {
                 let (connected, accepted) = tokio::join!(
-                    connect_quic(&client.config, &client.tls),
+                    client.connect_quic_session(),
                     async { endpoint.accept().await.unwrap().await.unwrap() },
                 );
-                let (local, connection) = connected.unwrap();
+                let (session, _) = connected.unwrap();
                 let client = Arc::get_mut(&mut client).unwrap();
                 client.config.handshake_timeout = Duration::from_millis(100);
-                *client.quic.get_mut() = Some((
-                    local,
-                    QuicConnection::new(connection, false, client.udp_queue_bytes),
-                ));
-                Some(accepted)
+                *client.quic.get_mut() = Arc::downgrade(&session);
+                Some((accepted, session))
             } else {
                 Arc::get_mut(&mut client).unwrap().flow_setup_timeout = Duration::from_millis(400);
                 None
             };
             let opening = client.open_quic_flow(FlowRequest::Udp);
             tokio::pin!(opening);
-            let connection = match prepared {
-                Some(connection) => connection,
+            let connection = match &prepared {
+                Some((connection, _)) => connection.clone(),
                 None => tokio::select! {
                     result = &mut opening => panic!("setup ended before transport connected: {:?}", result.err()),
                     connection = async { endpoint.accept().await.unwrap().await.unwrap() } => connection,
@@ -265,7 +259,7 @@ async fn quic_setup_bounds_blocked_stream_credit_and_request_writes() {
                     .err()
                     .unwrap(),
             );
-            assert_eq!(client.quic.try_lock().unwrap().is_some(), handshake_first);
+            assert_eq!(client.quic.try_lock().unwrap().upgrade().is_some(), handshake_first);
             client.close(Instant::now() + Duration::from_secs(1)).await;
             connection.closed().await;
             endpoint.close(0u32.into(), b"done");
