@@ -16,7 +16,7 @@ use crate::telemetry::Stats;
 use crate::transport::PortalClientConfig;
 use crate::vector::PortalClient;
 
-use super::diagnostic::connection_failure_reason;
+use super::diagnostic::{cleanup_failure_reason, probe_failure_reason};
 use super::format::{format_duration, panel};
 
 pub(crate) struct ProbeClient {
@@ -111,18 +111,31 @@ pub async fn probe(url: Url, raw_target: &str) -> Result<bool> {
     let report = client.probe(target).await.map_err(|error| {
         anyhow::anyhow!(
             "failed to initialize Flow client: {}",
-            connection_failure_reason(&error)
+            probe_failure_reason(&error)
         )
     })?;
+    let (output, success) = format_report(report);
+    println!("{output}");
+    Ok(success)
+}
+
+fn format_report(report: ProbeReport) -> (String, bool) {
     let ready = matches!(report.result, Ok(SetupResult::Ready));
-    let result = match &report.result {
-        Ok(SetupResult::Ready) if report.cleanup.is_ok() => "OK".to_owned(),
-        Ok(SetupResult::Ready) => "CLEANUP_FAILED".to_owned(),
-        Ok(result) => setup_name(*result),
-        Err(_) => "TRANSPORT_FAILED".to_owned(),
+    let (result, reason) = match (&report.result, &report.cleanup) {
+        (Ok(SetupResult::Ready), Ok(())) => ("OK".to_owned(), None),
+        (Ok(SetupResult::Ready), Err(error)) => (
+            "CLEANUP_FAILED".to_owned(),
+            Some(cleanup_failure_reason(error)),
+        ),
+        (Ok(result), _) => (setup_name(*result), None),
+        (Err(error), _) => (
+            "TRANSPORT_FAILED".to_owned(),
+            Some(probe_failure_reason(error)),
+        ),
     };
-    let rows = vec![
-        ("Result", result.clone()),
+    let success = result == "OK";
+    let mut rows = vec![
+        ("Result", result),
         ("Portal", report.endpoint),
         ("Target", report.target),
         (
@@ -135,8 +148,10 @@ pub async fn probe(url: Url, raw_target: &str) -> Result<bool> {
         ),
         ("Setup", format_duration(report.elapsed)),
     ];
-    println!("{}", panel("NOWHERE PROBE", &rows));
-    Ok(result == "OK")
+    if let Some(reason) = reason {
+        rows.push(("Reason", reason));
+    }
+    (panel("NOWHERE PROBE", &rows), success)
 }
 
 fn setup_name(result: SetupResult) -> String {
