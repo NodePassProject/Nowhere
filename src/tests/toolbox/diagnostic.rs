@@ -68,6 +68,32 @@ fn connection_diagnostics_keep_stages_and_causes_without_echoing_values() {
 }
 
 #[test]
+fn probe_uses_distinct_dial_timeout_and_unexpected_eof_messages() {
+    let timeout = anyhow::anyhow!("common::util::dial_tcp_from_local_ip: dial timeout")
+        .context("vector::tls::connect_tcp: failed to dial secret:2000");
+    assert_eq!(probe_failure_reason(&timeout), "Portal dial timed out");
+    assert_eq!(
+        connection_failure_reason(&timeout),
+        "TCP connection timed out"
+    );
+
+    let eof = anyhow::Error::new(io::Error::new(ErrorKind::UnexpectedEof, "secret"));
+    assert_eq!(
+        cleanup_failure_reason(&eof),
+        "Flow close failed: unexpected end of stream"
+    );
+    let read = eof.context("protocol::result::read_setup_result: failed to read result");
+    assert_eq!(
+        probe_failure_reason(&read),
+        "Failed to read setup result: unexpected end of stream"
+    );
+    assert_eq!(
+        connection_failure_reason(&read),
+        "connection or local IPC failed: peer closed the connection"
+    );
+}
+
+#[test]
 fn probe_reasons_use_known_stages_and_exclude_local_status_diagnostics() {
     for (message, expected) in [
         ("Portal DNS timeout", "Portal DNS resolution timed out"),

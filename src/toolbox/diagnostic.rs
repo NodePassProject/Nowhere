@@ -85,7 +85,11 @@ fn connection_stage(messages: &[String], probe: bool) -> Option<&'static str> {
         ),
         (
             "common::util::dial_tcp_from_local_ip: dial timeout",
-            "TCP connection timed out",
+            if probe {
+                "Portal dial timed out"
+            } else {
+                "TCP connection timed out"
+            },
         ),
         (
             "vector::tls::connect_tcp: TLS handshake timeout",
@@ -224,6 +228,7 @@ fn connection_detail(error: &anyhow::Error, probe: bool) -> Option<&'static str>
             ErrorKind::PermissionDenied => Some("permission denied"),
             ErrorKind::NotFound if probe => Some("endpoint not found"),
             ErrorKind::NotFound => Some("endpoint or registry not found"),
+            ErrorKind::UnexpectedEof if probe => Some("unexpected end of stream"),
             ErrorKind::UnexpectedEof => Some("peer closed the connection"),
             ErrorKind::BrokenPipe => Some("connection closed"),
             _ => None,
