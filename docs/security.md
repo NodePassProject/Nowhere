@@ -10,6 +10,7 @@ and network isolation. See the [NW3 specification entry](protocol.md) and
 - [Connection authentication](#connection-authentication)
 - [SOCKS5 ingress](#socks5-ingress)
 - [Morph transport protection](#morph-transport-protection)
+- [UDP Turbo response limits](#udp-turbo-response-limits)
 - [Observable boundaries](#observable-boundaries)
 - [Admission and Flow resources](#admission-and-flow-resources)
 - [Flow lifetime and exit ownership](#flow-lifetime-and-exit-ownership)
@@ -176,6 +177,35 @@ AuthFrame or business Flow admission.
 The UDP Prelude adds no admission or replay state at Portal. See the
 [UDP Morph prelude setting](configuration.md#udp-morph-prelude).
 
+## UDP Turbo response limits
+
+[UDP Turbo](configuration.md#udp-turbo) duplicates transmissions below Quinn.
+Quinn accounts for the original send only. Copies consume additional bandwidth
+outside its congestion window, pacing and anti-amplification accounting.
+
+Portal requires address validation before accepting a connection. Quinn binds
+Retry tokens to the client IP and port. A valid `NEW_TOKEN` can validate the
+same IP on a later connection with a different port. Turbo disables migration
+on Portal, so an established connection drops packets from a new address.
+
+The [pre-validation limit](https://www.rfc-editor.org/rfc/rfc9000.html#section-8)
+is three times the received UDP payload. Count both copies and any Morph
+overhead. With the pinned Quinn version, Retry, Initial close and native
+Version Negotiation require an incoming datagram of at least 1200 bytes
+after removing any Morph prefix. Each response fits within 1200 bytes before
+masking. Recheck these bounds when changing Quinn or admission.
+
+Each Stateless Reset is shorter than its trigger. The pair can approach twice
+the incoming size. Quinn applies its CID check for unknown short headers and
+its minimum reset interval before duplication. Copies arriving far enough
+apart can trigger separate responses, each of which must still shrink.
+
+A single incoming datagram can elicit two copies of Retry or native Version
+Negotiation. This departs from the one-response requirements for
+[Retry](https://www.rfc-editor.org/rfc/rfc9000.html#section-17.2.5.1) and
+[Version Negotiation](https://www.rfc-editor.org/rfc/rfc9000.html#section-17.2.1).
+Morph's UDP version filter still drops unsupported versions before Quinn.
+
 ## Observable boundaries
 
 Transport admission limits early responses. Its protection depends on the
@@ -187,7 +217,7 @@ input and the stage it reaches:
 | Accepted Morph TCP ClientHello with committed replay state | TLS responses and later alerts are possible before AuthFrame succeeds |
 | Unsupported-version Morph UDP long header | Silently discarded before Quinn; no Version Negotiation response |
 | Captured valid Morph QUIC Initial | Replay can trigger Retry or other QUIC responses, depending on packet and address-validation state |
-| Standard TLS or native QUIC | Uses the transport's normal response behavior |
+| Standard TLS or native QUIC | Uses the transport's normal response behavior with optional duplication of QUIC sends |
 
 RST, deadlines, business connection limits and operating-system resource
 exhaustion remain observable. These protections do not eliminate all

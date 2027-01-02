@@ -13,6 +13,7 @@ Configure listeners, transport selection and a fixed exit with service URLs.
 - [Startup logs](#startup-logs)
 - [Parameter overview](#parameter-overview)
 - [Rate limits](#rate-limits)
+- [UDP Turbo](#udp-turbo)
 - [Morph settings](#morph-settings)
 - [Runtime environment](#runtime-environment)
 
@@ -137,6 +138,7 @@ Portal listens on `ENDPOINT` and uses one fixed `out` for all Flows.
 | `morph` | `0` or `1` | `1` | Morph enable switch. Peers must agree. |
 | `grade` | `full` or `core` | `core` | [Masking grade](#morph-settings) |
 | `cipher` | `chacha` or `aes` | `aes` | [Masking algorithm](#morph-settings) |
+| `turbo` | `0` or `1` | `0` | [UDP Turbo](#udp-turbo) for local QUIC sends |
 | `rate` | `0..=2147483647` Mbps | `0` | Vector-to-Target upload limit; `0` disables it |
 | `etar` | `0..=2147483647` Mbps | `0` | Target-to-Vector download limit; `0` disables it |
 
@@ -186,6 +188,7 @@ Vector connects to Portal over the carrier selected by `ENDPOINT`.
 | `morph` | `0` or `1` | `1` | Morph enable switch. Peers must agree. |
 | `grade` | `full` or `core` | `core` | [Masking grade](#morph-settings) |
 | `cipher` | `chacha` or `aes` | `aes` | [Masking algorithm](#morph-settings) |
+| `turbo` | `0` or `1` | `0` | [UDP Turbo](#udp-turbo) for local QUIC sends |
 | `rate` | `0..=2147483647` Mbps | `0` | Vector-to-Target upload limit; `0` disables it |
 | `etar` | `0..=2147483647` Mbps | `0` | Target-to-Vector download limit; `0` disables it |
 
@@ -231,6 +234,7 @@ commands.
 | `morph` | `0` or `1` | `1` | Morph enable switch. Peers must agree. |
 | `grade` | `full` or `core` | `core` | [Masking grade](#morph-settings) |
 | `cipher` | `chacha` or `aes` | `aes` | [Masking algorithm](#morph-settings) |
+| `turbo` | `0` or `1` | `0` | [UDP Turbo](#udp-turbo) for local QUIC sends |
 | `rate` | `0..=2147483647` Mbps | `0` | Vector-to-Target upload limit; `0` disables it |
 | `etar` | `0..=2147483647` Mbps | `0` | Target-to-Vector download limit; `0` disables it |
 
@@ -246,7 +250,8 @@ Startup logs show role URLs with explicit defaults. Shared Key, SOCKS
 credentials, `crt`, `key` and unknown options are omitted. Portal with
 `out=egress` also omits source-binding parameters. These redacted URLs are
 diagnostic views. They show the effective `morph` and include `grade` and
-`cipher` when Morph is enabled.
+`cipher` when Morph is enabled. Services using QUIC include `turbo=0` or
+`turbo=1` in the same URL.
 
 ## Parameter overview
 
@@ -267,6 +272,7 @@ A dash means that the role does not recognize the parameter.
 | `morph` | `0`, `1` | `1` | Yes | Yes | Yes |
 | `grade` | `full`, `core` | `core` | Yes | Yes | Yes |
 | `cipher` | `chacha`, `aes` | `aes` | Yes | Yes | Yes |
+| `turbo` | `0`, `1` | `0` | Yes | Yes | Yes |
 | `rate` | `0..=2147483647` Mbps | `0` | Yes | Yes | Yes |
 | `etar` | `0..=2147483647` Mbps | `0` | Yes | Yes | Yes |
 
@@ -277,6 +283,33 @@ its Flows. TCP counts payload bytes. UDP counts the encoded address plus the
 payload. Values are decimal megabits per second. A value of `0` disables the
 corresponding limit. Each service applies its own limits. Carrier framing,
 SOCKS relay prefixes, encryption overhead and retransmissions are excluded.
+
+## UDP Turbo
+
+Set `turbo=1` on the sending side of a QUIC link. The default is `0`.
+For example, this Vector tries a second copy of each UDP datagram it sends
+to Portal, including those carrying TCP Streams.
+
+```text
+vector://KEY@relay.example/udp:2000?in=127.0.0.1:1080&turbo=1
+```
+
+Vector and Egress each control their own sends to Portal. Portal controls its
+sends to all QUIC peers on all its listeners. Enable both ends to cover both
+directions. Each side can change its setting independently. Probe uses the
+Vector URL. TLS-only services validate the switch and ignore its value.
+
+Turbo submits each QUIC transmission twice in immediate succession, including
+handshake packets, ACKs and stateless responses. The second attempt runs only
+after the first succeeds. A failed copy is dropped. Each batch keeps its
+segment order. With Morph enabled, each copy gets a fresh Nonce per segment
+and the client sends one UDP Prelude per socket.
+
+Budget roughly twice the outbound QUIC traffic on each enabled path.
+Flow counters and `rate` and `etar` use the original business bytes. A shared
+bottleneck can drop both copies or increase congestion. Portal disables QUIC
+migration with Turbo, so a change of network or NAT port can interrupt active
+Flows. See [UDP Turbo response limits](security.md#udp-turbo-response-limits).
 
 ## Morph settings
 

@@ -29,6 +29,7 @@ One Rust binary brings the pieces together: **Vector** connects applications,
 | Exit placement | Direct access, a SOCKS5 upstream or a remote Egress |
 | Standard ingress | Connect applications through SOCKS5 |
 | Optional Morph | Shared-key masking of the transport wire image |
+| [UDP Turbo](docs/configuration.md#udp-turbo) | Optional duplicate QUIC sends on either end of a link |
 | Operational visibility | Local status and structured telemetry |
 
 ## Get connected

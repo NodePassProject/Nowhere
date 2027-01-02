@@ -23,6 +23,11 @@ Test fresh and resumed connections, invalid credentials and replayed tags. Faile
 authentication must not dial a target or claim Egress registration ownership.
 The [authentication fixtures](../src/tests/protocol/vectors.json) include Egress tags for both carriers.
 
+Exercise [UDP Turbo](configuration.md#udp-turbo) at either end and both ends of
+each QUIC link with Morph on and off. Deliver duplicate and late Retry packets
+and verify one successful handshake and one target connection. Check that each
+UDP payload reaches the target once. Include a peer with Turbo disabled.
+
 ## Flow direction and framing
 
 Exercise both TLS and QUIC with TCP and UDP payloads. Include authentication-only

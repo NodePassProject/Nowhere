@@ -125,6 +125,7 @@ When wire bytes change, update the specification, vectors and codec tests togeth
 |---|---|
 | Wire contract | KDF/Auth/Morph vectors, FlowStart, Target, SetupResult and addressed DATAGRAM bytes; reserved bits and truncated inputs |
 | Authenticated TCP Prelude | Fixed Tag/tail, every bootstrap bit, policy/high-bit preservation, shared Counter exhaustion/cancellation, FIFO/window reference model, concurrent commit, strict Tag/Counter rejection, unauthenticated Prelude rejection and unbound ClientHello behavior |
+| [UDP Turbo](configuration.md#udp-turbo) | Primary and copy errors, batch order, per-copy Nonces, one Prelude, single- and dual-ended forwarding, byte accounting, repeated Retry, pre-validation wire bytes, Reset termination and migration |
 | UDP Prelude | Generation policies, one send per socket, retry and silent short-datagram discard |
 | [Core Morph](https://github.com/NodePassProject/Nowhere-Protocol/blob/main/PROTOCOL.md#morph-grades) | TLS Record classification, partial writes, absolute offsets and exhaustion, QUIC masking intervals and UDP segment boundaries |
 | Authentication | ALPN, role and transport mismatch; fresh/resumed replay; pre-authentication admission, zero linger through Vector AuthFrame validation and post-authentication windows |

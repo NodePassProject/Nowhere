@@ -63,6 +63,10 @@ On Egress, these options control target sockets and eligible target addresses.
 See [Egress URL options](configuration.md#egress-url) and
 [certificate trust](security.md#certificate-trust).
 
+On a QUIC registration, `turbo=1` on Egress duplicates sends toward Portal.
+Portal controls the return direction for every QUIC registration and Vector
+connection. See [UDP Turbo](configuration.md#udp-turbo).
+
 ## Authentication
 
 Egress uses the NW3 carrier requirements and exporter. Derive the Egress
