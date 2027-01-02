@@ -25,8 +25,8 @@ fn startup_url_preserves_effective_values_and_omits_credentials() {
             "portal://127.0.0.1:2000?out=direct&tls=1&dial=auto&morph=0&turbo=0&rate=0&etar=0",
         ),
         (
-            "?grade=full&cipher=chacha",
-            "portal://127.0.0.1:2000?out=direct&tls=1&dial=auto&morph=1&grade=full&cipher=chacha&turbo=0&rate=0&etar=0",
+            "?grade=full&cipher=chacha&turbo=1&turbo=%ZZ",
+            "portal://127.0.0.1:2000?out=direct&tls=1&dial=auto&morph=1&grade=full&cipher=chacha&turbo=1&rate=0&etar=0",
         ),
     ] {
         let portal = Portal::new(
@@ -49,10 +49,15 @@ fn egress_output_accepts_tcp_only_udp_only_and_dual_listeners() {
         "127.0.0.1/tcp:2000/udp:2001",
     ] {
         let url = Url::parse(&format!(
-            "portal://0123456789abcdef0123456789abcdef@{endpoint}?out=egress"
+            "portal://0123456789abcdef0123456789abcdef@{endpoint}?out=egress&turbo=1"
         ))
         .unwrap();
         let portal = Portal::new(url, Logger).unwrap();
+        assert_eq!(portal.inner.turbo, endpoint.contains("/udp"));
+        assert_eq!(
+            portal.inner.effective.contains("&turbo=1"),
+            portal.inner.turbo
+        );
         assert!(portal.inner.egress_registry.is_some());
         assert_eq!(
             !portal.inner.tcp_bind_addrs.is_empty(),

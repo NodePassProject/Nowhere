@@ -407,3 +407,35 @@ fn morph_prelude_validation_child() {
     let portal = Url::parse(&format!("portal://{KEY}@127.0.0.1:2000")).unwrap();
     assert!(crate::Portal::new(portal, crate::Logger).is_ok());
 }
+
+#[test]
+fn turbo_follows_the_selected_carrier_and_first_recognized_value() {
+    for (endpoint, query, expected) in [
+        ("localhost:2000", "turbo=1", None),
+        ("localhost/udp:2000", "", Some("0")),
+        ("localhost/udp:2000", "turbo=0&turbo=1", Some("0")),
+        (
+            "localhost/udp:2000",
+            "morph=0&turbo=%31&turbo=%ZZ",
+            Some("1"),
+        ),
+    ] {
+        let url = Url::parse(&format!(
+            "vector://0123456789abcdef0123456789abcdef@{endpoint}?in=127.0.0.1:1080&{query}"
+        ))
+        .unwrap();
+        let (config, _) = VectorConfig::from_url(&url).unwrap();
+        let (probe, _) = parse_probe_url(&url).unwrap();
+        assert_eq!(config.turbo, expected == Some("1"));
+        assert_eq!(probe.turbo, config.turbo);
+        let effective = Url::parse(&config.effective_url()).unwrap();
+        let values = effective
+            .query_pairs()
+            .filter(|(k, _)| k == "turbo")
+            .map(|(_, v)| v);
+        assert!(values.eq(expected));
+    }
+    for value in ["", "01", "1%20", "%ZZ", "on", "1.0"] {
+        assert!(parse(&format!("turbo={value}")).is_err());
+    }
+}

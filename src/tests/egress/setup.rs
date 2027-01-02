@@ -103,20 +103,21 @@ fn handshake_timeout_is_shared_by_egress_connection_and_forwarding_per_instance(
             for (morph, grade) in [(0, "core"), (1, "full"), (1, "core")] {
                 let egress = Egress::new(
                     Url::parse(&format!(
-                        "egress://{key}@127.0.0.1/{carrier}:2000?morph={morph}&grade={grade}&cipher=aes&pin={}",
+                        "egress://{key}@127.0.0.1/{carrier}:2000?morph={morph}&turbo=1&grade={grade}&cipher=aes&pin={}",
                         "0".repeat(64)
                     ))
                     .unwrap(),
                     Logger,
                 )
                 .unwrap();
+                assert_eq!(egress.config.turbo, carrier == "udp");
                 let effective = Url::parse(&egress.effective).unwrap();
                 let morph_query = if morph == 0 {
                     "morph=0".to_owned()
                 } else {
                     format!("morph=1&grade={grade}&cipher=aes")
                 };
-                let turbo = if carrier == "udp" { "&turbo=0" } else { "" };
+                let turbo = if carrier == "udp" { "&turbo=1" } else { "" };
                 assert!(
                     effective
                         .query()

@@ -81,3 +81,7 @@ impl AsyncUdpSocket for TurboUdpSocket {
         self.inner.may_fragment()
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/transport/turbo.rs"]
+mod tests;

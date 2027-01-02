@@ -21,6 +21,46 @@ impl MorphKeys {
             ..Self::derive(shared_key)
         }
     }
+
+    pub(crate) fn test_udp_wire(&self, plain: &[u8], nonce: [u8; NONCE_LEN]) -> Vec<u8> {
+        let mut wire = nonce.to_vec();
+        wire.resize(NONCE_LEN + plain.len(), 0);
+        self.cipher
+            .apply_datagram(
+                self.grade,
+                false,
+                &self.udp_c2s,
+                &nonce,
+                plain,
+                &mut wire[NONCE_LEN..],
+            )
+            .unwrap();
+        wire
+    }
+
+    pub(crate) fn test_udp_client_plain(&self, wire: &[u8]) -> Vec<u8> {
+        self.open_test_udp(wire, &self.udp_c2s)
+    }
+
+    pub(crate) fn test_udp_plain(&self, wire: &[u8]) -> Vec<u8> {
+        self.open_test_udp(wire, &self.udp_s2c)
+    }
+
+    fn open_test_udp(&self, wire: &[u8], key: &MorphKeyBytes) -> Vec<u8> {
+        let (nonce, data) = wire.split_at(NONCE_LEN);
+        let mut plain = vec![0; data.len()];
+        self.cipher
+            .apply_datagram(
+                self.grade,
+                true,
+                key,
+                nonce.try_into().unwrap(),
+                data,
+                &mut plain,
+            )
+            .unwrap();
+        plain
+    }
 }
 
 pub(super) fn hex<const N: usize>(value: &str) -> [u8; N] {

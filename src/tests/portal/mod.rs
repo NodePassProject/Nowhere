@@ -85,10 +85,22 @@ impl Harness {
         cipher: &'static str,
         configure: impl FnOnce(&mut ForwardRuntimeConfig),
     ) -> Self {
+        Self::configured_quic(out, morph, host, cipher, false, configure).await
+    }
+
+    async fn configured_quic(
+        out: &str,
+        morph: bool,
+        host: &str,
+        cipher: &'static str,
+        turbo: bool,
+        configure: impl FnOnce(&mut ForwardRuntimeConfig),
+    ) -> Self {
         let portal = Portal::new(
             Url::parse(&format!(
-                "portal://{KEY}@{host}:2000?out={out}&morph={}&cipher={cipher}",
-                u8::from(morph)
+                "portal://{KEY}@{host}:2000?out={out}&morph={}&cipher={cipher}&turbo={}",
+                u8::from(morph),
+                u8::from(turbo)
             ))
             .unwrap(),
             Logger,
@@ -148,8 +160,11 @@ impl Harness {
     }
 
     fn client(&self, net: &str, morph: bool) -> Arc<PortalClient> {
-        let (config, creds) =
-            crate::vector::config::parse_probe_url(&self.url("vector", net, morph)).unwrap();
+        self.vector(self.url("vector", net, morph))
+    }
+
+    fn vector(&self, url: Url) -> Arc<PortalClient> {
+        let (config, creds) = crate::vector::config::parse_probe_url(&url).unwrap();
         PortalClient::new(
             config,
             &creds,

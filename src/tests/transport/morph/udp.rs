@@ -857,3 +857,67 @@ async fn server_silently_discards_udp_prelude_then_receives_normal_morph_packet(
     assert_eq!(&bufs[0][..meta[0].len], &[0x40, 1, 2, 3]);
     assert!(raw.sent.lock().unwrap().is_empty());
 }
+
+#[test]
+fn turbo_wraps_each_gso_copy_with_fresh_nonces_after_one_successful_prelude() {
+    for cipher in [MorphCipher::ChaCha, MorphCipher::Aes] {
+        for grade in [MorphGrade::Full, MorphGrade::Core] {
+            let raw = Arc::new(FakeUdpSocket::default());
+            raw.outcomes.lock().unwrap().extend([
+                Some(io::ErrorKind::WouldBlock),
+                None,
+                Some(io::ErrorKind::WouldBlock),
+            ]);
+            let keys = MorphKeys {
+                cipher,
+                grade,
+                ..MorphKeys::derive(b"shared")
+            };
+            let key = keys.udp_c2s;
+            let socket = wrap_morph_udp_socket(raw.clone(), Some(keys), UdpRole::Client).unwrap();
+            let socket = crate::transport::wrap_turbo_udp_socket(socket, true);
+            let plain: [u8; 215] = std::array::from_fn(|i| 0x40 + (i / 60) as u8);
+            let transmit = Transmit {
+                destination: "127.0.0.1:443".parse().unwrap(),
+                ecn: None,
+                contents: &plain,
+                segment_size: Some(60),
+                src_ip: None,
+            };
+            for _ in 0..2 {
+                assert_eq!(
+                    socket.try_send(&transmit).unwrap_err().kind(),
+                    io::ErrorKind::WouldBlock
+                );
+            }
+            socket.try_send(&transmit).unwrap();
+            let sent = raw.sent.lock().unwrap();
+            assert_eq!(sent.len(), 3);
+            assert_eq!(raw.attempts.lock().unwrap().len(), 5);
+            assert_eq!((sent[0].0.len(), sent[0].1), (UDP_PRELUDE_LEN, None));
+            let mut nonces = std::collections::HashSet::new();
+            for (wire, stride) in &sent[1..] {
+                assert_eq!(*stride, Some(60 + NONCE_LEN));
+                let mut decoded = Vec::new();
+                for segment in wire.chunks(stride.unwrap()) {
+                    let (nonce, data) = segment.split_at(NONCE_LEN);
+                    assert!(nonces.insert(nonce));
+                    let mut output = vec![0; data.len()];
+                    cipher
+                        .apply_datagram(
+                            grade,
+                            true,
+                            &key,
+                            nonce.try_into().unwrap(),
+                            data,
+                            &mut output,
+                        )
+                        .unwrap();
+                    decoded.extend(output);
+                }
+                assert_eq!(decoded, plain);
+            }
+            assert_eq!(nonces.len(), 8);
+        }
+    }
+}

@@ -66,6 +66,18 @@ async fn invalid_configuration_urls_fail_before_service_startup_with_safe_errors
             "etar must be a non-negative integer",
         ),
         (
+            format!("portal://{KEY}@127.0.0.1/tcp:2000?turbo="),
+            "turbo must be 0 or 1",
+        ),
+        (
+            format!("vector://{KEY}@localhost:2000?in=127.0.0.1:1080&turbo=2&turbo=1"),
+            "turbo must be 0 or 1",
+        ),
+        (
+            format!("egress://{KEY}@localhost:2000?turbo=true"),
+            "turbo must be 0 or 1",
+        ),
+        (
             format!("portal://{KEY}@127.0.0.1:2000?morph=2&grade=core"),
             "morph must be 0 or 1",
         ),
