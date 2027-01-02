@@ -16,13 +16,13 @@ use crate::common::{
 use crate::flow::forward::{Forwarder, Outlet};
 use crate::flow::{ForwardRuntimeConfig, registered::EgressRegistry};
 use crate::protocol::Credentials;
-use crate::transport::{MorphKeys, parse_morph};
+use crate::transport::{MorphKeys, parse_morph, parse_turbo, turbo_query};
 
 use super::{Portal, PortalInner, admission};
 
 const PORTAL_QUERY_PARAMETERS: &[&str] = &[
     "tls", "crt", "key", "rate", "etar", "dial", "dial4", "dial6", "morph", "grade", "cipher",
-    "out",
+    "turbo", "out",
 ];
 
 impl Portal {
@@ -38,6 +38,7 @@ impl Portal {
         validate_query(&query)?;
         let morph = parse_morph(&query)?;
         let endpoint = ServiceEndpoint::parse(&url, true, "portal endpoint")?;
+        let turbo = parse_turbo(&query)? && endpoint.has_udp();
         let bind_host = listen_host.unwrap_or(&endpoint.host);
         let credentials = Credentials::for_service(&url, "Portal listener")?;
         let handshake_timeout =
@@ -80,14 +81,15 @@ impl Portal {
             morph_keys.is_some(),
         )?;
         let effective = format!(
-            "portal://{}?out={out_label}&tls={tls_mode}{}&{}&rate={rate}&etar={etar}",
+            "portal://{}?out={out_label}&tls={tls_mode}{}&{}{}&rate={rate}&etar={etar}",
             endpoint.canonical(),
             if registry.is_some() {
                 String::new()
             } else {
                 format!("&{}", dial.to_string().replace(' ', "&"))
             },
-            MorphKeys::effective_query(morph_keys.as_ref())
+            MorphKeys::effective_query(morph_keys.as_ref()),
+            turbo_query(endpoint.has_udp(), turbo),
         );
         let outbound = match &registry {
             Some(registry) => Outlet::Egress(registry.clone()),
@@ -100,6 +102,7 @@ impl Portal {
                 prelude_replay: (morph_keys.is_some() && endpoint.tcp.is_some())
                     .then(super::replay::ReplayProtection::new),
                 morph_keys,
+                turbo,
                 tcp_bind_addrs: endpoint
                     .tcp
                     .map(|e| resolve_bind_addrs(bind_host, e))

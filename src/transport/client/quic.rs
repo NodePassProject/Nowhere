@@ -46,7 +46,7 @@ pub(crate) async fn connect_quic(
             let mut endpoint = quinn::Endpoint::new_with_abstract_socket(
                 crate::transport::morph_endpoint_config(morph_enabled)?,
                 None,
-                socket,
+                crate::transport::wrap_turbo_udp_socket(socket, config.turbo),
                 runtime,
             )?;
             let mut client = tls.quic_client_config()?;

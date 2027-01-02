@@ -23,6 +23,7 @@ impl Portal {
                     self.inner.quic_server_config.clone(),
                     addr,
                     self.inner.morph_keys.clone(),
+                    self.inner.turbo,
                 )
             },
             |_addr, error| {

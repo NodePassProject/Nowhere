@@ -11,7 +11,7 @@ use url::Url;
 
 use crate::common::{CarrierEndpoint, DialPolicy, ServiceEndpoint, query_first};
 use crate::protocol::Credentials;
-use crate::transport::{MorphKeys, parse_morph};
+use crate::transport::{MorphKeys, parse_morph, parse_turbo};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CarrierMode {
@@ -34,6 +34,7 @@ pub(crate) struct PortalClientConfig {
     pub(crate) remote: ServiceEndpoint,
     pub(crate) net: CarrierMode,
     pub(crate) morph_keys: Option<MorphKeys>,
+    pub(crate) turbo: bool,
     pub(crate) sni: Option<String>,
     pub(crate) pin: Option<String>,
     pub(crate) dial_policy: DialPolicy,
@@ -82,6 +83,8 @@ impl PortalClientConfig {
             _ => bail!("unsupported client URL scheme"),
         };
         let morph = parse_morph(query).map_err(|error| anyhow::anyhow!("{context}: {error}"))?;
+        let turbo = parse_turbo(query).map_err(|error| anyhow::anyhow!("{context}: {error}"))?
+            && net == CarrierMode::Udp;
         if morph.is_some() {
             match net {
                 CarrierMode::Tcp => crate::transport::validate_tcp_prelude_env()?,
@@ -125,6 +128,7 @@ impl PortalClientConfig {
             remote,
             net,
             morph_keys,
+            turbo,
             sni,
             pin,
             dial_policy: DialPolicy::default(),

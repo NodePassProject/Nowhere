@@ -106,6 +106,7 @@ impl Harness {
             inner.quic_server_config.clone(),
             format!("{host}:0").parse().unwrap(),
             inner.morph_keys.clone(),
+            inner.turbo,
         )
         .unwrap();
         let udp = quic.local_addr().unwrap();
@@ -200,6 +201,7 @@ pub(crate) async fn quic_forwarder() -> (
         inner.quic_server_config.clone(),
         "127.0.0.1:0".parse().unwrap(),
         None,
+        inner.turbo,
     )
     .unwrap();
     let pin = crate::tls_test_support::server_certificate_pin(&inner.tls_server_config);

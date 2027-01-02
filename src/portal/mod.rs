@@ -30,6 +30,7 @@ pub struct Portal {
 struct PortalInner {
     credentials: Credentials,
     morph_keys: Option<MorphKeys>,
+    turbo: bool,
     prelude_replay: Option<replay::ReplayProtection>,
     tcp_bind_addrs: Vec<std::net::SocketAddr>,
     udp_bind_addrs: Vec<std::net::SocketAddr>,

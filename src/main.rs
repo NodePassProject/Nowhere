@@ -58,6 +58,7 @@ Service options:
   morph=0|1           Morph switch; default 1, both peers must agree.
   grade=full|core     Morph masking grade; default core, both enabled peers must agree.
   cipher=chacha|aes   Morph algorithm; default aes, both enabled peers must agree.
+  turbo=0|1           Duplicate local QUIC sends; default 0, independent per peer.
   rate=<mbps>         Vector-to-target limit; default 0 disables it.
   etar=<mbps>         Target-to-Vector limit; default 0 disables it.
 

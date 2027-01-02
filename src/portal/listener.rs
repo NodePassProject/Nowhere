@@ -14,7 +14,7 @@ use tokio::time::Duration;
 
 use crate::transport::{
     MorphKeys, configure_morph_mtu, morph_endpoint_config, transport_flow_control,
-    wrap_morph_udp_socket,
+    wrap_morph_udp_socket, wrap_turbo_udp_socket,
 };
 
 const QUIC_PRE_AUTH_RECEIVE_WINDOW: u32 = 64 * 1024;
@@ -24,9 +24,10 @@ const QUIC_SOCKET_BUFFER_SIZE: usize = 4 * 1024 * 1024;
 const TCP_LISTEN_BACKLOG: i32 = 1024;
 
 pub(super) fn listen_endpoint(
-    server_config: ServerConfig,
+    mut server_config: ServerConfig,
     addr: SocketAddr,
     morph_keys: Option<MorphKeys>,
+    turbo: bool,
 ) -> Result<Endpoint> {
     let socket = bind_quic_socket(addr)
         .with_context(|| format!("portal::listen_endpoint: failed to bind UDP socket: {addr}"))?;
@@ -37,10 +38,13 @@ pub(super) fn listen_endpoint(
         .context("portal::listen_endpoint: failed to initialize UDP runtime socket")?;
     let morph_enabled = morph_keys.is_some();
     let socket = wrap_morph_udp_socket(socket, morph_keys, crate::transport::UdpRole::Server)?;
+    if turbo {
+        server_config.migration(false);
+    }
     Endpoint::new_with_abstract_socket(
         morph_endpoint_config(morph_enabled)?,
         Some(server_config),
-        socket,
+        wrap_turbo_udp_socket(socket, turbo),
         runtime,
     )
     .with_context(|| format!("portal::listen_endpoint: failed to listen for QUIC on {addr}"))

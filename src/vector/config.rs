@@ -11,10 +11,11 @@ use crate::common::{
     parse_socks_value, query_first_with_unlisted,
 };
 use crate::protocol::Credentials;
-use crate::transport::{MorphKeys, PortalClientConfig};
+use crate::transport::{CarrierMode, MorphKeys, PortalClientConfig, turbo_query};
 
-const VECTOR_CLIENT_QUERY_KEYS: &[&str] =
-    &["sni", "pin", "rate", "etar", "morph", "grade", "cipher"];
+const VECTOR_CLIENT_QUERY_KEYS: &[&str] = &[
+    "sni", "pin", "rate", "etar", "morph", "grade", "cipher", "turbo",
+];
 
 fn parse_vector_url(
     url: &Url,
@@ -109,12 +110,13 @@ impl VectorConfig {
 
     pub(super) fn effective_url(&self) -> String {
         format!(
-            "vector://{}?in={}&sni={}&pin={}&{}&rate={}&etar={}",
+            "vector://{}?in={}&sni={}&pin={}&{}{}&rate={}&etar={}",
             self.endpoint(),
             self.socks.endpoint(),
             self.sni.as_deref().unwrap_or(self.host()),
             self.pin.as_deref().unwrap_or("none"),
             MorphKeys::effective_query(self.morph_keys.as_ref()),
+            turbo_query(self.net == CarrierMode::Udp, self.turbo),
             self.rate_mbps,
             self.etar_mbps,
         )

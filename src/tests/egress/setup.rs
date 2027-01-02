@@ -76,6 +76,7 @@ fn fixed_quic_and_effective_defaults_ignore_unknown_options_and_hide_credentials
             ("morph".into(), "1".into()),
             ("grade".into(), "core".into()),
             ("cipher".into(), "aes".into()),
+            ("turbo".into(), "0".into()),
             ("rate".into(), "0".into()),
             ("etar".into(), "0".into()),
         ])
@@ -115,11 +116,12 @@ fn handshake_timeout_is_shared_by_egress_connection_and_forwarding_per_instance(
                 } else {
                     format!("morph=1&grade={grade}&cipher=aes")
                 };
+                let turbo = if carrier == "udp" { "&turbo=0" } else { "" };
                 assert!(
                     effective
                         .query()
                         .unwrap()
-                        .contains(&format!("&{morph_query}&rate="))
+                        .contains(&format!("&{morph_query}{turbo}&rate="))
                 );
                 let expected = if std::env::var_os("NOW_TEST_HANDSHAKE_OVERRIDE").is_some() {
                     std::time::Duration::from_secs(45)

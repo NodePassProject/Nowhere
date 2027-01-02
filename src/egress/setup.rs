@@ -12,7 +12,7 @@ use url::Url;
 use crate::common::{DialPolicy, Logger, OutboundDialer, parse_rate, query_first};
 use crate::flow::forward::{Forwarder, Outlet};
 use crate::protocol::Credentials;
-use crate::transport::{ClientTls, MorphKeys, PortalClientConfig};
+use crate::transport::{CarrierMode, ClientTls, MorphKeys, PortalClientConfig, turbo_query};
 
 use super::Egress;
 
@@ -25,7 +25,8 @@ impl Egress {
         let query = query_first(
             &url,
             &[
-                "sni", "pin", "morph", "grade", "cipher", "dial", "dial4", "dial6", "rate", "etar",
+                "sni", "pin", "morph", "grade", "cipher", "turbo", "dial", "dial4", "dial6",
+                "rate", "etar",
             ],
         )?;
         let config = PortalClientConfig::parse(&url, &query)?;
@@ -36,14 +37,15 @@ impl Egress {
         let tls = ClientTls::new(&config)?;
         let dial = DialPolicy::from_query(&query)?;
         let effective = format!(
-            "egress://{}?sni={}&pin={}&{}&{}&rate={upload}&etar={download}",
+            "egress://{}?sni={}&pin={}&{}&{}{}&rate={upload}&etar={download}",
             config.endpoint(),
             config.sni.as_deref().unwrap_or(config.host()),
             config.pin.as_deref().unwrap_or("none"),
             dial.to_string().replace(' ', "&"),
-            MorphKeys::effective_query(config.morph_keys.as_ref())
+            MorphKeys::effective_query(config.morph_keys.as_ref()),
+            turbo_query(config.net == CarrierMode::Udp, config.turbo),
         );
-        let tls_pool_max = if config.net == crate::transport::CarrierMode::Tcp {
+        let tls_pool_max = if config.net == CarrierMode::Tcp {
             tls_pool_max_from_env()?
         } else {
             128
